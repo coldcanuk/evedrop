@@ -1,0 +1,16 @@
+#!/bin/sh
+# Headless leaf tests. No Autotools, GTK, Pulse, or curl required.
+set -eu
+cd "$(dirname "$0")/.."
+CFLAGS="-std=c11 -Wall -Wextra -Werror -Wconversion -Wshadow -I src"
+mkdir -p tests/bin
+
+gcc $CFLAGS -o tests/bin/test_wav tests/test_wav.c src/wav.c
+gcc $CFLAGS -o tests/bin/test_ringbuf tests/test_ringbuf.c src/ringbuf.c
+gcc $CFLAGS -o tests/bin/test_base64 tests/test_base64.c src/base64.c
+
+tests/bin/test_wav
+tests/bin/test_ringbuf
+tests/bin/test_base64
+
+echo "all local leaf tests passed"
