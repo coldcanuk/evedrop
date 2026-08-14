@@ -18,12 +18,15 @@ BuildRequires:  libcurl-devel
 BuildRequires:  cjson-devel
 BuildRequires:  gtk4-devel
 BuildRequires:  libadwaita-devel
+BuildRequires:  libsecret-devel
 
 Requires:       pipewire-libs
 Requires:       pulseaudio-libs
 Requires:       libcurl
 Requires:       gtk4
 Requires:       libadwaita
+Requires:       ffmpeg
+Requires:       libsecret
 
 %description
 evedrop captures system loopback audio (PipeWire, with PulseAudio

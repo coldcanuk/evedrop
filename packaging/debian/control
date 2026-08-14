@@ -12,7 +12,8 @@ Build-Depends: debhelper-compat (= 13),
                libcurl4-openssl-dev,
                libcjson-dev,
                libgtk-4-dev,
-               libadwaita-1-dev
+               libadwaita-1-dev,
+               libsecret-1-dev
 Standards-Version: 4.6.2
 Homepage: https://github.com/coldcanuk/evedrop
 Vcs-Git: https://github.com/coldcanuk/evedrop.git
@@ -21,7 +22,7 @@ Rules-Requires-Root: no
 
 Package: evedrop
 Architecture: any
-Depends: ${shlibs:Depends}, ${misc:Depends}
+Depends: ${shlibs:Depends}, ${misc:Depends}, ffmpeg
 Description: System audio transcriber with bring-your-own-key STT
  evedrop captures system loopback audio (PipeWire, with PulseAudio
  fallback), chunks speech in memory as WAV, and transcribes it via

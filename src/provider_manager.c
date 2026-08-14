@@ -159,13 +159,19 @@ static void prov_curl_setup(CURL *curl,
                             prov_membuf_t *body);
 #endif
 
-static const prov_send_fn PROV_SEND[PROVIDER_COUNT] = {
+static const prov_send_fn PROV_SEND_BUILTIN[] = {
     [PROVIDER_OPENAI]     = prov_send_openai,
     [PROVIDER_ANTHROPIC]  = prov_send_anthropic,
     [PROVIDER_XAI]        = prov_send_xai,
-    [PROVIDER_OPENROUTER] = prov_send_openrouter,
-    [PROVIDER_CUSTOM]     = prov_send_openai
+    [PROVIDER_OPENROUTER] = prov_send_openrouter
 };
+
+static prov_send_fn prov_sender_for(provider_id_t id)
+{
+    if ((unsigned)id < (unsigned)PROVIDER_CUSTOM_BASE)
+        return PROV_SEND_BUILTIN[id];
+    return prov_send_openai;
+}
 
 prov_status_t prov_create(prov_t **out)
 {
@@ -352,7 +358,7 @@ static prov_status_t prov_dispatch(prov_result_t *out, const prov_job_spec_t *sp
 {
     assert(out != NULL);
     assert(spec != NULL);
-    return PROV_SEND[spec->id](out, spec);
+    return prov_sender_for(spec->id)(out, spec);
 }
 
 #ifdef HAVE_LIBCURL

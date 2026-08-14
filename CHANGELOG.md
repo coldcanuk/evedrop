@@ -8,7 +8,12 @@
 - Native packaging: Debian `.deb`, Fedora/RHEL `.rpm`, Arch `PKGBUILD`, NSIS.
 - Pulse fallback opens the default sink monitor, not the microphone.
 - Window height can be resized; provider cards expand and collapse.
-- Fix Y-axis resize: drop AdwApplicationWindow size hints; use GtkExpander cards.
+- Provider cards use an explicit ▸/▾ toggle; window min-size is set on map.
+- Live transcripts append JSONL under `~/.evedrop` / `%USERPROFILE%\.evedrop`.
+- Optional live MP3; Queue tab captures playing audio and runs batch jobs.
+- Multiple custom providers; **Load models** after a key is set.
+- API keys stored in the OS keychain (libsecret / Windows Credential Manager).
+- ffmpeg is required at runtime.
 
 ## 0.1.0 — 2026-08-13
 

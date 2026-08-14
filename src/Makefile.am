@@ -10,6 +10,12 @@ evedrop_SOURCES = \
 	audio_wasapi.c \
 	provider_manager.c \
 	config.c \
+	keychain.c \
+	session.c \
+	queue.c \
+	evedrop_ffmpeg.c \
+	batch.c \
+	models.c \
 	wav.c \
 	ringbuf.c \
 	base64.c
@@ -24,7 +30,8 @@ evedrop_CFLAGS = \
 	$(CURL_CFLAGS) \
 	$(CJSON_CFLAGS) \
 	$(GTK_CFLAGS) \
-	$(ADWAITA_CFLAGS)
+	$(ADWAITA_CFLAGS) \
+	$(SECRET_CFLAGS)
 
 evedrop_LDADD = \
 	$(PULSE_LIBS) \
@@ -33,6 +40,7 @@ evedrop_LDADD = \
 	$(CJSON_LIBS) \
 	$(GTK_LIBS) \
 	$(ADWAITA_LIBS) \
+	$(SECRET_LIBS) \
 	$(EVEDROP_WIN32_LIBS)
 
 if !HAVE_SYSTEM_CJSON

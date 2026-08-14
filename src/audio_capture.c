@@ -56,6 +56,8 @@ struct audio {
     size_t            ready_n;
     char              device[AUDIO_NAME_MAX];
     audio_backend_t  *be;
+    audio_pcm_fn      tap;
+    void             *tap_user;
 };
 
 static const char *const AUDIO_BACKEND_NAMES[] = {
@@ -221,6 +223,16 @@ bool audio_is_paused(const audio_t *ctx)
     return ctx->paused;
 }
 
+audio_status_t audio_set_tap(audio_t *ctx, audio_pcm_fn fn, void *user)
+{
+    AUDIO_TRY(audio_validate_ctx(ctx));
+    pthread_mutex_lock(&ctx->lock);
+    ctx->tap = fn;
+    ctx->tap_user = user;
+    pthread_mutex_unlock(&ctx->lock);
+    return AUDIO_OK;
+}
+
 audio_backend_id_t audio_preferred_backend(void)
 {
 #if defined(_WIN32) || defined(__MINGW32__)
@@ -318,6 +330,13 @@ static audio_status_t audio_step(audio_t *ctx)
 {
     int16_t frame[AUDIO_FRAME_SAMPLES];
     AUDIO_TRY(audio_backend_read(ctx, frame));
+
+    pthread_mutex_lock(&ctx->lock);
+    audio_pcm_fn tap = ctx->tap;
+    void *user = ctx->tap_user;
+    pthread_mutex_unlock(&ctx->lock);
+    if (tap != NULL)
+        tap(user, frame, (size_t)AUDIO_FRAME_SAMPLES);
 
     uint32_t rms = audio_frame_rms(frame, AUDIO_FRAME_SAMPLES);
     if (rms >= ctx->vad_rms) {
