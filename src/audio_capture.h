@@ -58,6 +58,9 @@ typedef struct {
 typedef struct audio audio_t;
 typedef struct audio_backend audio_backend_t;
 
+/* Optional PCM tap. Called on the capture thread for every 20 ms frame. */
+typedef void (*audio_pcm_fn)(void *user, const int16_t *frame, size_t samples);
+
 /* Allocates a capture context. out takes ownership. */
 audio_status_t audio_create(audio_t **out);
 
@@ -78,6 +81,9 @@ audio_status_t audio_take_chunk(audio_t *ctx, wav_blob_t *out);
 
 bool audio_is_running(const audio_t *ctx);
 bool audio_is_paused(const audio_t *ctx);
+
+/* Install or clear (fn == NULL) a PCM tap. Safe while running. */
+audio_status_t audio_set_tap(audio_t *ctx, audio_pcm_fn fn, void *user);
 
 /* First compiled-in driver: WASAPI on Windows, PipeWire then Pulse on Linux. */
 audio_backend_id_t audio_preferred_backend(void);

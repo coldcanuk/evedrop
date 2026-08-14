@@ -42,10 +42,12 @@ enum {
 #define CFG_APP_DIR          "evedrop"
 #define CFG_FILE_NAME        "config.json"
 #define CFG_XDG_FALLBACK     ".config"
+#define CFG_DATA_DOTDIR      ".evedrop"
 #define CFG_KEY_ACTIVE       "active_provider"
 #define CFG_KEY_DEVICE       "device"
 #define CFG_KEY_CHUNK        "chunk_ms"
 #define CFG_KEY_VAD          "vad_rms"
+#define CFG_KEY_SAVE_MP3     "save_mp3"
 #define CFG_KEY_PROVIDERS    "providers"
 #define CFG_KEY_API_KEY      "api_key"
 #define CFG_KEY_MODEL        "model"
@@ -75,6 +77,7 @@ static void cfg_fill_provider(cfg_provider_t *row,
                               const char *model,
                               const char *url);
 static cfg_status_t cfg_xdg_home(char *out, size_t cap);
+static cfg_status_t cfg_data_home(char *out, size_t cap);
 static cfg_status_t cfg_ensure_dir(const char *dir);
 static cfg_status_t cfg_read_file(char **out_text, const char *path);
 static cfg_status_t cfg_open_size(FILE **out_fp, long *out_sz, const char *path);
@@ -152,6 +155,44 @@ cfg_status_t cfg_path(char *out, size_t cap)
     return CFG_OK;
 }
 
+cfg_status_t cfg_data_dir(char *out, size_t cap)
+{
+    if (out == NULL || cap == 0)
+        return CFG_ERR_ARG;
+
+    char home[CFG_PATH_MAX];
+    CFG_TRY(cfg_data_home(home, sizeof(home)));
+    int n = snprintf(out, cap, "%s/%s", home, CFG_DATA_DOTDIR);
+    if (n < 0 || (size_t)n >= cap)
+        return CFG_ERR_IO;
+    return CFG_OK;
+}
+
+cfg_status_t cfg_data_subpath(char *out, size_t cap, const char *name)
+{
+    if (out == NULL || cap == 0 || name == NULL || name[0] == '\0')
+        return CFG_ERR_ARG;
+
+    char dir[CFG_PATH_MAX];
+    CFG_TRY(cfg_data_dir(dir, sizeof(dir)));
+    int n = snprintf(out, cap, "%s/%s", dir, name);
+    if (n < 0 || (size_t)n >= cap)
+        return CFG_ERR_IO;
+    return CFG_OK;
+}
+
+cfg_status_t cfg_ensure_data(const char *child)
+{
+    char dir[CFG_PATH_MAX];
+    CFG_TRY(cfg_data_dir(dir, sizeof(dir)));
+    CFG_TRY(cfg_ensure_dir(dir));
+    if (child == NULL || child[0] == '\0')
+        return CFG_OK;
+    char sub[CFG_PATH_MAX];
+    CFG_TRY(cfg_data_subpath(sub, sizeof(sub), child));
+    return cfg_ensure_dir(sub);
+}
+
 const char *cfg_provider_label(provider_id_t id)
 {
     if ((unsigned)id >= (unsigned)PROVIDER_COUNT)
@@ -173,6 +214,7 @@ static void cfg_set_defaults(cfg_t *cfg)
     cfg->chunk_ms = CFG_DEFAULT_CHUNK_MS;
     cfg->vad_rms = CFG_DEFAULT_VAD_RMS;
     cfg->device[0] = '\0';
+    cfg->save_mp3 = false;
     cfg_fill_provider(&cfg->providers[PROVIDER_OPENAI],
                       CFG_LABELS[PROVIDER_OPENAI],
                       CFG_DEF_OPENAI_MODEL,
@@ -240,6 +282,27 @@ static cfg_status_t cfg_xdg_home(char *out, size_t cap)
     int n = snprintf(out, cap, "%s/%s", home, CFG_XDG_FALLBACK);
     if (n < 0 || (size_t)n >= cap)
         return CFG_ERR_IO;
+    return CFG_OK;
+}
+
+static cfg_status_t cfg_data_home(char *out, size_t cap)
+{
+#if defined(_WIN32) && !defined(__CYGWIN__)
+    const char *profile = getenv("USERPROFILE");
+    if (profile != NULL && profile[0] != '\0') {
+        cfg_copy_str(out, cap, profile);
+        return CFG_OK;
+    }
+#endif
+    const char *override = getenv("EVEDROP_DATA_HOME");
+    if (override != NULL && override[0] != '\0') {
+        cfg_copy_str(out, cap, override);
+        return CFG_OK;
+    }
+    const char *home = getenv("HOME");
+    if (home == NULL || home[0] == '\0')
+        return CFG_ERR_IO;
+    cfg_copy_str(out, cap, home);
     return CFG_OK;
 }
 
@@ -378,6 +441,10 @@ static void cfg_apply_root(cfg_t *cfg, const cJSON *root)
     if (cJSON_IsNumber(vad))
         cfg->vad_rms = cfg_clamp_vad((uint32_t)vad->valuedouble);
 
+    const cJSON *mp3 = cJSON_GetObjectItemCaseSensitive(root, CFG_KEY_SAVE_MP3);
+    if (cJSON_IsBool(mp3))
+        cfg->save_mp3 = cJSON_IsTrue(mp3);
+
     const cJSON *group = cJSON_GetObjectItemCaseSensitive(root, CFG_KEY_PROVIDERS);
     if (!cJSON_IsObject(group))
         return;
@@ -423,6 +490,7 @@ static cfg_status_t cfg_build_json(char **out_text, const cfg_t *cfg)
     cJSON_AddStringToObject(root, CFG_KEY_DEVICE, cfg->device);
     cJSON_AddNumberToObject(root, CFG_KEY_CHUNK, cfg->chunk_ms);
     cJSON_AddNumberToObject(root, CFG_KEY_VAD, cfg->vad_rms);
+    cJSON_AddBoolToObject(root, CFG_KEY_SAVE_MP3, cfg->save_mp3);
     cJSON_AddItemToObject(root, CFG_KEY_PROVIDERS, group);
 
     size_t i;

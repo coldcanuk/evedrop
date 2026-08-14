@@ -46,6 +46,7 @@ typedef struct {
 /*
  * User configuration. providers[i] matches provider_id_t.
  * device empty means "default monitor".
+ * save_mp3 default false (live MP3 is opt-in).
  */
 typedef struct {
     provider_id_t  active;
@@ -53,22 +54,26 @@ typedef struct {
     char           device[CFG_DEVICE_MAX];
     uint32_t       chunk_ms;
     uint32_t       vad_rms;
+    bool           save_mp3;
 } cfg_t;
 
-/* Fills caller-owned storage with compiled-in defaults. */
 cfg_status_t cfg_init(cfg_t *cfg);
-
-/* Replaces cfg with the on-disk document, or leaves defaults if the
- * file is missing. Fails on a corrupt file. */
 cfg_status_t cfg_load(cfg_t *cfg);
-
-/* Writes cfg to the user config file (mode 0600 on POSIX). */
 cfg_status_t cfg_save(const cfg_t *cfg);
 
-/* Resolves the config path into a caller buffer.
- * Linux: $XDG_CONFIG_HOME/evedrop/config.json
+/* Linux: $XDG_CONFIG_HOME/evedrop/config.json
  * Windows: %APPDATA%/evedrop/config.json */
 cfg_status_t cfg_path(char *out, size_t cap);
+
+/* Linux: $HOME/.evedrop
+ * Windows: %USERPROFILE%/.evedrop */
+cfg_status_t cfg_data_dir(char *out, size_t cap);
+
+/* Joins data dir + name (e.g. "queue.json", "audio"). */
+cfg_status_t cfg_data_subpath(char *out, size_t cap, const char *name);
+
+/* mkdir -p the data dir (and optional child). child may be NULL. */
+cfg_status_t cfg_ensure_data(const char *child);
 
 const char *cfg_provider_label(provider_id_t id);
 

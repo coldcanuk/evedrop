@@ -10,6 +10,10 @@ evedrop_SOURCES = \
 	audio_wasapi.c \
 	provider_manager.c \
 	config.c \
+	session.c \
+	queue.c \
+	evedrop_ffmpeg.c \
+	batch.c \
 	wav.c \
 	ringbuf.c \
 	base64.c
