@@ -106,8 +106,9 @@ static const char *ui_selected_device(const ui_app_t *app);
 
 #ifdef HAVE_LIBADWAITA
 static GtkWidget *ui_make_window_adw(ui_app_t *app, GtkApplication *gapp, GtkWidget *stack);
-#endif
+#else
 static GtkWidget *ui_make_window_gtk(ui_app_t *app, GtkApplication *gapp, GtkWidget *stack);
+#endif
 static GtkWidget *ui_make_live_page(ui_app_t *app);
 static GtkWidget *ui_make_provider_page(ui_app_t *app);
 static GtkWidget *ui_make_provider_row(ui_app_t *app, provider_id_t id);
@@ -206,6 +207,7 @@ static GtkWidget *ui_make_window_adw(ui_app_t *app, GtkApplication *gapp, GtkWid
 }
 #endif
 
+#ifndef HAVE_LIBADWAITA
 static GtkWidget *ui_make_window_gtk(ui_app_t *app, GtkApplication *gapp, GtkWidget *stack)
 {
     GtkWidget *win = gtk_application_window_new(gapp);
@@ -223,6 +225,7 @@ static GtkWidget *ui_make_window_gtk(ui_app_t *app, GtkApplication *gapp, GtkWid
     g_signal_connect(win, "close-request", G_CALLBACK(ui_on_close), app);
     return win;
 }
+#endif
 
 static GtkWidget *ui_make_live_page(ui_app_t *app)
 {

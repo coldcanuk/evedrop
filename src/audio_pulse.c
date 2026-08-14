@@ -90,6 +90,24 @@ static void audio_pa_sink_mon_cb(pa_context *c,
                                  int eol,
                                  void *userdata);
 static void audio_pa_free(audio_backend_t *be);
+static void audio_pa_copy_name(char *dst, size_t cap, const char *src);
+
+static void audio_pa_copy_name(char *dst, size_t cap, const char *src)
+{
+    size_t n;
+
+    if (dst == NULL || cap == 0)
+        return;
+    if (src == NULL) {
+        dst[0] = '\0';
+        return;
+    }
+    n = strlen(src);
+    if (n >= cap)
+        n = cap - 1;
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
 
 audio_status_t audio_pa_open(audio_backend_t **out, const char *device)
 {
@@ -291,9 +309,9 @@ static void audio_pa_source_cb(pa_context *c,
 
     audio_device_t *row = &acc->out[acc->count];
     memset(row, 0, sizeof(*row));
-    strncpy(row->name, info->name, sizeof(row->name) - 1);
+    audio_pa_copy_name(row->name, sizeof(row->name), info->name);
     if (info->description != NULL)
-        strncpy(row->description, info->description, sizeof(row->description) - 1);
+        audio_pa_copy_name(row->description, sizeof(row->description), info->description);
     row->is_monitor = (info->monitor_of_sink != PA_INVALID_INDEX);
     acc->count++;
 }
@@ -306,7 +324,7 @@ static void audio_pa_server_cb(pa_context *c,
     audio_pa_def_t *def = userdata;
     if (info == NULL || info->default_sink_name == NULL)
         return;
-    strncpy(def->sink, info->default_sink_name, sizeof(def->sink) - 1);
+    audio_pa_copy_name(def->sink, sizeof(def->sink), info->default_sink_name);
     def->have_sink = 1;
 }
 
@@ -321,7 +339,7 @@ static void audio_pa_sink_mon_cb(pa_context *c,
     audio_pa_def_t *def = userdata;
     if (info == NULL || info->monitor_source_name == NULL)
         return;
-    strncpy(def->monitor, info->monitor_source_name, sizeof(def->monitor) - 1);
+    audio_pa_copy_name(def->monitor, sizeof(def->monitor), info->monitor_source_name);
     def->have_mon = 1;
 }
 
@@ -362,8 +380,7 @@ static audio_status_t audio_pa_default_monitor(char *out, size_t cap)
     pa_mainloop_free(ml);
     if (st != AUDIO_OK)
         return st;
-    strncpy(out, def.monitor, cap - 1);
-    out[cap - 1] = '\0';
+    audio_pa_copy_name(out, cap, def.monitor);
     return AUDIO_OK;
 }
 

@@ -42,10 +42,20 @@ audio_status_t audio_pw_list(const audio_list_t *spec)
 #include <assert.h>
 #include <pthread.h>
 
+/* SPA headers trip -Wconversion under -Werror; the warnings are not ours. */
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#pragma GCC diagnostic ignored "-Wfloat-conversion"
+#endif
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
 #include <spa/param/audio/raw.h>
 #include <spa/pod/builder.h>
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 enum {
     AUDIO_PW_QCAP = 8,
