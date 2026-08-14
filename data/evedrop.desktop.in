@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=evedrop
+GenericName=System audio transcriber
+Comment=Capture system audio and transcribe it with your own API keys
+Exec=evedrop
+Icon=audio-input-microphone
+Terminal=false
+Categories=AudioVideo;Audio;Utility;
+Keywords=transcribe;whisper;loopback;pipewire;
+StartupNotify=true

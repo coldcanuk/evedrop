@@ -1,0 +1,33 @@
+name: ci
+
+on:
+  push:
+    branches: [main, "gb/**"]
+  pull_request:
+
+jobs:
+  leaf-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Headless leaf tests
+        run: sh tests/run-local.sh
+
+  autotools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf automake libtool pkg-config \
+            libpulse-dev libpipewire-0.3-dev libcurl4-openssl-dev \
+            libcjson-dev libgtk-4-dev libadwaita-1-dev
+      - name: Configure and build
+        run: |
+          ./autogen.sh
+          ./configure
+          make -j"$(nproc)"
+          make check
+          ./src/evedrop --version
+          ./src/evedrop --help

@@ -1,0 +1,3 @@
+Vendored cJSON 1.7.18 (MIT) from https://github.com/DaveGamble/cJSON
+
+Used when the host has no libcjson. configure prefers the system library.
