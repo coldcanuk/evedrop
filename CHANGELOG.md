@@ -8,6 +8,7 @@
 - Native packaging: Debian `.deb`, Fedora/RHEL `.rpm`, Arch `PKGBUILD`, NSIS.
 - Pulse fallback opens the default sink monitor, not the microphone.
 - Window height can be resized; provider cards expand and collapse.
+- Fix Y-axis resize: drop AdwApplicationWindow size hints; use GtkExpander cards.
 
 ## 0.1.0 — 2026-08-13
 

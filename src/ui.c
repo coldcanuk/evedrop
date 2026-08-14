@@ -74,65 +74,34 @@ typedef struct {
     prov_result_t  result;
 } ui_done_msg_t;
 
-/* Builds the window and pages. */
 static void ui_build(ui_app_t *app, GtkApplication *gapp);
-
-/* Fills the device dropdown from PipeWire / Pulse / WASAPI. */
 static void ui_reload_devices(ui_app_t *app);
-
-/* Appends a timestamped line to the log. */
 static void ui_append_line(ui_app_t *app, const char *line);
-
-/* Sets the header status label. */
 static void ui_set_status(ui_app_t *app, const char *text);
-
-/* Copies widget values into cfg. */
 static void ui_collect_cfg(ui_app_t *app);
-
-/* Writes cfg into the provider widgets. */
 static void ui_spread_cfg(ui_app_t *app);
-
-/* Starts or pauses capture. */
 static void ui_toggle_capture(ui_app_t *app);
-
-/* Polls the audio queue and submits WAV chunks. */
 static gboolean ui_poll_chunks(gpointer user);
-
-/* Worker-thread completion trampoline. */
 static void ui_prov_done(void *user, prov_status_t status, const prov_result_t *result);
-
-/* Idle handler that prints a transcript line. */
 static gboolean ui_on_transcript(gpointer user);
-
-/* Selected device name, or NULL for default. */
 static const char *ui_selected_device(const ui_app_t *app);
 
 #ifdef HAVE_LIBADWAITA
 static GtkWidget *ui_make_window_adw(ui_app_t *app, GtkApplication *gapp, GtkWidget *stack);
-static GtkWidget *ui_make_provider_expander_adw(ui_app_t *app, provider_id_t id);
-static GtkWidget *ui_make_provider_page_adw(ui_app_t *app);
 #else
 static GtkWidget *ui_make_window_gtk(ui_app_t *app, GtkApplication *gapp, GtkWidget *stack);
-static GtkWidget *ui_make_provider_expander_gtk(ui_app_t *app, provider_id_t id);
-static GtkWidget *ui_make_provider_page_gtk(ui_app_t *app);
 #endif
 static void ui_window_prepare(GtkWidget *win, GtkWidget *content);
 static void ui_expand_fill(GtkWidget *widget);
+static GtkWidget *ui_wrap_scroll(GtkWidget *child);
 static GtkWidget *ui_make_live_page(ui_app_t *app);
 static GtkWidget *ui_make_provider_page(ui_app_t *app);
 static GtkWidget *ui_make_provider_row(ui_app_t *app, provider_id_t id);
+static GtkWidget *ui_make_provider_grid(ui_app_t *app, provider_id_t id);
 static void ui_apply_provider_chrome(ui_app_t *app, provider_id_t id);
-
-/* Deviation: GApplication activate signature is frozen. */
 static void ui_on_activate(GtkApplication *gapp, gpointer user);
-
-/* Deviation: GtkButton clicked signature is frozen. */
 static void ui_on_toggle_clicked(GtkButton *btn, gpointer user);
-
-/* Deviation: GtkButton clicked signature is frozen. */
 static void ui_on_save_clicked(GtkButton *btn, gpointer user);
-
-/* Deviation: GtkWindow close-request signature is frozen. */
 static gboolean ui_on_close(GtkWindow *win, gpointer user);
 
 int ui_run(int argc, char **argv)
@@ -172,8 +141,11 @@ static void ui_build(ui_app_t *app, GtkApplication *gapp)
 
 #ifdef HAVE_LIBADWAITA
     AdwViewStack *stack = ADW_VIEW_STACK(adw_view_stack_new());
-    adw_view_stack_add_titled_with_icon(stack, live, UI_PAGE_LIVE, "Live", "audio-input-microphone-symbolic");
-    adw_view_stack_add_titled_with_icon(stack, prov, UI_PAGE_PROVIDERS, "Providers", "network-server-symbolic");
+    adw_view_stack_add_titled_with_icon(stack, live, UI_PAGE_LIVE, "Live",
+                                        "audio-input-microphone-symbolic");
+    adw_view_stack_add_titled_with_icon(stack, prov, UI_PAGE_PROVIDERS, "Providers",
+                                        "network-server-symbolic");
+    adw_view_stack_set_vhomogeneous(stack, FALSE);
     ui_expand_fill(GTK_WIDGET(stack));
     app->window = ui_make_window_adw(app, gapp, GTK_WIDGET(stack));
 #else
@@ -193,10 +165,12 @@ static void ui_build(ui_app_t *app, GtkApplication *gapp)
 #ifdef HAVE_LIBADWAITA
 static GtkWidget *ui_make_window_adw(ui_app_t *app, GtkApplication *gapp, GtkWidget *stack)
 {
-    GtkWidget *win = adw_application_window_new(gapp);
+    /* Regular GtkApplicationWindow: AdwApplicationWindow's breakpoint bin
+     * publishes a fixed height-for-width hint, so COSMIC/Wayland only
+     * offers an X-axis resize grip. Maximize still works; edge-drag does not. */
+    GtkWidget *win = gtk_application_window_new(gapp);
     GtkWidget *bar = adw_header_bar_new();
     GtkWidget *switcher = adw_view_switcher_new();
-    GtkWidget *tv = adw_toolbar_view_new();
 
     adw_view_switcher_set_stack(ADW_VIEW_SWITCHER(switcher), ADW_VIEW_STACK(stack));
     adw_header_bar_set_title_widget(ADW_HEADER_BAR(bar), switcher);
@@ -209,11 +183,9 @@ static GtkWidget *ui_make_window_adw(ui_app_t *app, GtkApplication *gapp, GtkWid
     app->status = gtk_label_new("Idle");
     adw_header_bar_pack_end(ADW_HEADER_BAR(bar), app->status);
 
-    adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(tv), bar);
-    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(tv), stack);
-    ui_expand_fill(tv);
-    adw_application_window_set_content(ADW_APPLICATION_WINDOW(win), tv);
-    ui_window_prepare(win, tv);
+    gtk_window_set_titlebar(GTK_WINDOW(win), bar);
+    gtk_window_set_child(GTK_WINDOW(win), stack);
+    ui_window_prepare(win, stack);
     g_signal_connect(win, "close-request", G_CALLBACK(ui_on_close), app);
     return win;
 }
@@ -243,7 +215,6 @@ static void ui_window_prepare(GtkWidget *win, GtkWidget *content)
     gtk_window_set_title(GTK_WINDOW(win), UI_TITLE);
     gtk_window_set_default_size(GTK_WINDOW(win), UI_WIN_W, UI_WIN_H);
     gtk_window_set_resizable(GTK_WINDOW(win), TRUE);
-    gtk_widget_set_size_request(win, UI_WIN_MIN_W, UI_WIN_MIN_H);
     ui_expand_fill(content);
 }
 
@@ -253,6 +224,25 @@ static void ui_expand_fill(GtkWidget *widget)
     gtk_widget_set_vexpand(widget, TRUE);
     gtk_widget_set_halign(widget, GTK_ALIGN_FILL);
     gtk_widget_set_valign(widget, GTK_ALIGN_FILL);
+}
+
+static GtkWidget *ui_wrap_scroll(GtkWidget *child)
+{
+    GtkWidget *scroll = gtk_scrolled_window_new();
+
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),
+                                   GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll),
+                                                     FALSE);
+    gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(scroll),
+                                                    FALSE);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroll),
+                                               UI_WIN_MIN_H / 4);
+    gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(scroll),
+                                              UI_WIN_MIN_W / 2);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), child);
+    ui_expand_fill(scroll);
+    return scroll;
 }
 
 static GtkWidget *ui_make_live_page(ui_app_t *app)
@@ -275,59 +265,26 @@ static GtkWidget *ui_make_live_page(ui_app_t *app)
     gtk_box_append(GTK_BOX(row), GTK_WIDGET(app->devices));
     gtk_box_append(GTK_BOX(box), row);
 
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),
+                                   GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll),
+                                                     FALSE);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroll),
+                                               UI_WIN_MIN_H / 4);
     ui_expand_fill(scroll);
     gtk_text_view_set_editable(GTK_TEXT_VIEW(view), FALSE);
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(view), GTK_WRAP_WORD_CHAR);
     gtk_text_view_set_monospace(GTK_TEXT_VIEW(view), TRUE);
     app->log = gtk_text_view_get_buffer(GTK_TEXT_VIEW(view));
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), view);
-    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scroll), 120);
     gtk_box_append(GTK_BOX(box), scroll);
     return box;
 }
 
 static GtkWidget *ui_make_provider_page(ui_app_t *app)
 {
-#ifdef HAVE_LIBADWAITA
-    return ui_make_provider_page_adw(app);
-#else
-    return ui_make_provider_page_gtk(app);
-#endif
-}
-
-#ifdef HAVE_LIBADWAITA
-static GtkWidget *ui_make_provider_page_adw(ui_app_t *app)
-{
-    GtkWidget *page = adw_preferences_page_new();
-    AdwPreferencesGroup *group = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
-    AdwPreferencesGroup *actions = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
-    GtkWidget *save = gtk_button_new_with_label("Save keys");
-    AdwActionRow *save_row = ADW_ACTION_ROW(adw_action_row_new());
-    size_t i;
-
-    adw_preferences_group_set_title(group, "Providers");
-    adw_preferences_group_set_description(group,
-        "Expand a card to edit its key, model, and endpoint.");
-    for (i = 0; i < (size_t)PROVIDER_COUNT; i++)
-        adw_preferences_group_add(group, ui_make_provider_row(app, (provider_id_t)i));
-    gtk_widget_add_css_class(save, "suggested-action");
-    g_signal_connect(save, "clicked", G_CALLBACK(ui_on_save_clicked), app);
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(save_row), "Write keys to disk");
-    adw_action_row_add_suffix(save_row, save);
-    adw_action_row_set_activatable_widget(save_row, save);
-    adw_preferences_group_add(actions, GTK_WIDGET(save_row));
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), group);
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), actions);
-    ui_expand_fill(page);
-    return page;
-}
-#endif
-
-#ifndef HAVE_LIBADWAITA
-static GtkWidget *ui_make_provider_page_gtk(ui_app_t *app)
-{
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, UI_SPACING);
-    GtkWidget *scroll = gtk_scrolled_window_new();
+    GtkWidget *hint = gtk_label_new("Click a provider name to expand or collapse it.");
     GtkWidget *save = gtk_button_new_with_label("Save keys");
     size_t i;
 
@@ -335,62 +292,33 @@ static GtkWidget *ui_make_provider_page_gtk(ui_app_t *app)
     gtk_widget_set_margin_bottom(box, UI_MARGIN);
     gtk_widget_set_margin_start(box, UI_MARGIN);
     gtk_widget_set_margin_end(box, UI_MARGIN);
+    gtk_widget_set_halign(hint, GTK_ALIGN_START);
+    gtk_widget_add_css_class(hint, "dim-label");
+    gtk_box_append(GTK_BOX(box), hint);
     for (i = 0; i < (size_t)PROVIDER_COUNT; i++)
         gtk_box_append(GTK_BOX(box), ui_make_provider_row(app, (provider_id_t)i));
     gtk_widget_add_css_class(save, "suggested-action");
     g_signal_connect(save, "clicked", G_CALLBACK(ui_on_save_clicked), app);
     gtk_box_append(GTK_BOX(box), save);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),
-                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), box);
-    ui_expand_fill(scroll);
-    return scroll;
+    return ui_wrap_scroll(box);
 }
-#endif
 
 static GtkWidget *ui_make_provider_row(ui_app_t *app, provider_id_t id)
 {
-#ifdef HAVE_LIBADWAITA
-    return ui_make_provider_expander_adw(app, id);
-#else
-    return ui_make_provider_expander_gtk(app, id);
-#endif
-}
+    GtkWidget *exp = gtk_expander_new(cfg_provider_label(id));
 
-#ifdef HAVE_LIBADWAITA
-static GtkWidget *ui_make_provider_expander_adw(ui_app_t *app, provider_id_t id)
-{
-    GtkWidget *exp = adw_expander_row_new();
-
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(exp), cfg_provider_label(id));
-    adw_expander_row_set_expanded(ADW_EXPANDER_ROW(exp), id == app->cfg.active);
-
-    app->key_entry[id] = adw_password_entry_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(app->key_entry[id]), "API key");
-    adw_expander_row_add_row(ADW_EXPANDER_ROW(exp), app->key_entry[id]);
-
-    app->model_entry[id] = adw_entry_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(app->model_entry[id]), "Model");
-    adw_expander_row_add_row(ADW_EXPANDER_ROW(exp), app->model_entry[id]);
-
-    app->url_entry[id] = adw_entry_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(app->url_entry[id]), "Base URL");
-    adw_expander_row_add_row(ADW_EXPANDER_ROW(exp), app->url_entry[id]);
-
-    app->active_btn[id] = GTK_CHECK_BUTTON(gtk_check_button_new_with_label("Active"));
-    adw_expander_row_add_suffix(ADW_EXPANDER_ROW(exp), GTK_WIDGET(app->active_btn[id]));
+    gtk_expander_set_expanded(GTK_EXPANDER(exp), id == app->cfg.active);
+    gtk_widget_add_css_class(exp, "card");
+    gtk_widget_set_hexpand(exp, TRUE);
+    gtk_expander_set_child(GTK_EXPANDER(exp), ui_make_provider_grid(app, id));
     app->provider_exp[id] = exp;
     return exp;
 }
-#endif
 
-#ifndef HAVE_LIBADWAITA
-static GtkWidget *ui_make_provider_expander_gtk(ui_app_t *app, provider_id_t id)
+static GtkWidget *ui_make_provider_grid(ui_app_t *app, provider_id_t id)
 {
-    GtkWidget *exp = gtk_expander_new(cfg_provider_label(id));
     GtkWidget *grid = gtk_grid_new();
 
-    gtk_expander_set_expanded(GTK_EXPANDER(exp), id == app->cfg.active);
     gtk_grid_set_row_spacing(GTK_GRID(grid), UI_GAP);
     gtk_grid_set_column_spacing(GTK_GRID(grid), UI_GAP);
     gtk_widget_set_margin_top(grid, UI_GAP);
@@ -413,24 +341,15 @@ static GtkWidget *ui_make_provider_expander_gtk(ui_app_t *app, provider_id_t id)
     gtk_grid_attach(GTK_GRID(grid), GTK_WIDGET(app->active_btn[id]),
                     UI_COL_FIELD, UI_ROW_ACTIVE, 1, 1);
     gtk_widget_set_hexpand(app->key_entry[id], TRUE);
-    gtk_expander_set_child(GTK_EXPANDER(exp), grid);
-    app->provider_exp[id] = exp;
-    return exp;
+    gtk_widget_set_hexpand(app->model_entry[id], TRUE);
+    gtk_widget_set_hexpand(app->url_entry[id], TRUE);
+    return grid;
 }
-#endif
 
 static void ui_apply_provider_chrome(ui_app_t *app, provider_id_t id)
 {
-    GtkWidget *exp = app->provider_exp[id];
-    bool open = (id == app->cfg.active);
-
-#ifdef HAVE_LIBADWAITA
-    adw_expander_row_set_expanded(ADW_EXPANDER_ROW(exp), open);
-    adw_expander_row_set_subtitle(ADW_EXPANDER_ROW(exp),
-                                  app->cfg.providers[id].model);
-#else
-    gtk_expander_set_expanded(GTK_EXPANDER(exp), open);
-#endif
+    gtk_expander_set_expanded(GTK_EXPANDER(app->provider_exp[id]),
+                              id == app->cfg.active);
 }
 
 static void ui_spread_cfg(ui_app_t *app)
@@ -511,7 +430,7 @@ static void ui_append_line(ui_app_t *app, const char *line)
     GtkTextIter end;
     gtk_text_buffer_get_end_iter(app->log, &end);
     gtk_text_buffer_insert(app->log, &end, line, -1);
-    gtk_text_buffer_insert(app->log, &end, "\n", -1);
+    gtk_text_buffer_insert(app->log, &end, "\n", 1);
 }
 
 static void ui_set_status(ui_app_t *app, const char *text)
