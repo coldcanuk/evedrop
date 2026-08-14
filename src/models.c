@@ -31,6 +31,8 @@ typedef struct {
 #ifdef HAVE_LIBCURL
 static size_t mod_write_cb(char *ptr, size_t size, size_t nmemb, void *user);
 static mod_status_t mod_buf_grow(mod_buf_t *b, size_t add);
+static struct curl_slist *mod_headers(const cfg_provider_t *provider);
+static mod_status_t mod_http_status(long http, CURLcode cr, const mod_buf_t *body);
 #endif
 static void mod_add_id(mod_list_t *out, const char *id);
 
@@ -73,24 +75,11 @@ mod_status_t mod_fetch(mod_list_t *out, const cfg_provider_t *provider)
     if (snprintf(url, sizeof(url), "%s%smodels", base, slash) >= (int)sizeof(url))
         return MOD_ERR_ARG;
 
-    char auth[MOD_AUTH_MAX];
-    if (snprintf(auth, sizeof(auth), "Authorization: Bearer %s",
-                 provider->api_key) >= (int)sizeof(auth))
-        return MOD_ERR_ARG;
-
     mod_buf_t body = {0};
     CURL *curl = curl_easy_init();
     if (curl == NULL)
         return MOD_ERR_ALLOC;
-    struct curl_slist *hdrs = NULL;
-    hdrs = curl_slist_append(hdrs, auth);
-    hdrs = curl_slist_append(hdrs, "Accept: application/json");
-    if (strcmp(provider->name, "anthropic") == 0) {
-        char keyhdr[MOD_AUTH_MAX];
-        snprintf(keyhdr, sizeof(keyhdr), "x-api-key: %s", provider->api_key);
-        hdrs = curl_slist_append(hdrs, keyhdr);
-        hdrs = curl_slist_append(hdrs, "anthropic-version: 2023-06-01");
-    }
+    struct curl_slist *hdrs = mod_headers(provider);
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, mod_write_cb);
@@ -102,21 +91,37 @@ mod_status_t mod_fetch(mod_list_t *out, const cfg_provider_t *provider)
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http);
     curl_slist_free_all(hdrs);
     curl_easy_cleanup(curl);
-    if (cr != CURLE_OK || body.buf == NULL) {
-        free(body.buf);
-        return MOD_ERR_NET;
-    }
-    if (http == 401 || http == 403) {
-        free(body.buf);
-        return MOD_ERR_AUTH;
-    }
-    if (http < 200 || http >= 300) {
-        free(body.buf);
-        return MOD_ERR_NET;
-    }
-    mod_status_t st = mod_parse(out, body.buf);
+    mod_status_t st = mod_http_status(http, cr, &body);
+    if (st == MOD_OK)
+        st = mod_parse(out, body.buf);
     free(body.buf);
     return st;
+}
+
+static struct curl_slist *mod_headers(const cfg_provider_t *provider)
+{
+    char auth[MOD_AUTH_MAX];
+    snprintf(auth, sizeof(auth), "Authorization: Bearer %s", provider->api_key);
+    struct curl_slist *hdrs = curl_slist_append(NULL, auth);
+    hdrs = curl_slist_append(hdrs, "Accept: application/json");
+    if (strcmp(provider->name, "anthropic") == 0) {
+        char keyhdr[MOD_AUTH_MAX];
+        snprintf(keyhdr, sizeof(keyhdr), "x-api-key: %s", provider->api_key);
+        hdrs = curl_slist_append(hdrs, keyhdr);
+        hdrs = curl_slist_append(hdrs, "anthropic-version: 2023-06-01");
+    }
+    return hdrs;
+}
+
+static mod_status_t mod_http_status(long http, CURLcode cr, const mod_buf_t *body)
+{
+    if (cr != CURLE_OK || body->buf == NULL)
+        return MOD_ERR_NET;
+    if (http == 401 || http == 403)
+        return MOD_ERR_AUTH;
+    if (http < 200 || http >= 300)
+        return MOD_ERR_NET;
+    return MOD_OK;
 }
 #else
 mod_status_t mod_fetch(mod_list_t *out, const cfg_provider_t *provider)
