@@ -256,12 +256,19 @@ static void ui_window_prepare(GtkWidget *win, GtkWidget *content)
     ui_expand_fill(content);
 }
 
+static void ui_on_compute_size(GdkToplevel *top, GdkToplevelSize *size, gpointer user)
+{
+    (void)top;
+    (void)user;
+    gdk_toplevel_size_set_min_size(size, UI_WIN_MIN_W, UI_WIN_MIN_H);
+}
+
 static void ui_on_map(GtkWidget *win, gpointer user)
 {
     (void)user;
     GdkSurface *s = gtk_native_get_surface(GTK_NATIVE(win));
     if (s != NULL && GDK_IS_TOPLEVEL(s))
-        gdk_toplevel_set_min_size(GDK_TOPLEVEL(s), UI_WIN_MIN_W, UI_WIN_MIN_H);
+        g_signal_connect(s, "compute-size", G_CALLBACK(ui_on_compute_size), NULL);
 }
 
 static void ui_expand_fill(GtkWidget *widget)
@@ -621,13 +628,19 @@ static void ui_start_mp3(ui_app_t *app)
         return;
     if (cfg_data_subpath(path, sizeof(path), "audio") != CFG_OK)
         return;
-    char file[CFG_PATH_MAX];
-    snprintf(file, sizeof(file), "%s/%s.mp3", path, stamp);
+    char file[CFG_PATH_MAX + 40];
+    if (snprintf(file, sizeof(file), "%s/%s.mp3", path, stamp) >= (int)sizeof(file))
+        return;
     if (ff_enc_open(&app->enc, file) != FF_OK) {
         ui_append_line(app, "error: ffmpeg could not start MP3 encoder");
         return;
     }
-    strncpy(app->last_mp3, file, sizeof(app->last_mp3) - 1);
+    {
+        size_t n = strlen(file);
+        if (n >= sizeof(app->last_mp3))
+            return;
+        memcpy(app->last_mp3, file, n + 1);
+    }
     (void)audio_set_tap(app->audio, ui_pcm_tap, app);
     ui_append_line(app, file);
 }

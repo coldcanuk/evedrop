@@ -266,8 +266,11 @@ static void cfg_copy_str(char *dst, size_t cap, const char *src)
         dst[0] = '\0';
         return;
     }
-    strncpy(dst, src, cap - 1);
-    dst[cap - 1] = '\0';
+    size_t n = strlen(src);
+    if (n >= cap)
+        n = cap - 1;
+    memcpy(dst, src, n);
+    dst[n] = '\0';
 }
 
 static void cfg_fill_provider(cfg_provider_t *row,
