@@ -123,8 +123,9 @@ link WASAPI (`-lole32 -luuid -lavrt`).
 
 ## Using it
 
-1. Open the **Providers** tab. Paste an API key, confirm the model and
-   base URL, mark that provider **Active**, click **Save keys**.
+1. Open the **Providers** tab. Expand a provider card, paste an API key,
+   confirm the model and base URL, mark that provider **Active**, click
+   **Save keys**. Collapsed cards show the model in the subtitle.
 2. Keys are written to `~/.config/evedrop/config.json` on Linux
    (directory `0700`, file `0600`) or `%APPDATA%\evedrop\config.json`
    on Windows.
