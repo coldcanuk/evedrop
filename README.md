@@ -105,7 +105,7 @@ PipeWire, link Libadwaita for dark/light sync).
 | `--without-pipewire` | skip native PipeWire (Pulse only) |
 | `--without-pulse` | skip Pulse / pipewire-pulse |
 | `--without-adwaita` | GTK4 without Libadwaita |
-| `--with-target-os=windows` | force the Windows family (WASAPI, no Pulse/PipeWire) |
+| `--with-target-os=windows` | force the Windows family (WASAPI); Autoconf form of `--target-os=` |
 | `--host=x86_64-w64-mingw32` | MinGW-w64 cross-compile |
 
 Cross-compile for Windows 11 from Linux:

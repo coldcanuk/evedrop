@@ -11,6 +11,14 @@ enum {
 
 #define AUDIO_CVT_F32_SCALE 32767.0f
 
+typedef struct {
+    int16_t       *dst;
+    size_t         cap;
+    const int16_t *mono;
+    size_t         count;
+    uint32_t       in_rate;
+} audio_convert_dec_t;
+
 /* Rejects a NULL state or destination. */
 static int audio_convert_ok(const audio_convert_t *st,
                             const int16_t *dst,
@@ -28,13 +36,9 @@ static int16_t audio_convert_from_f32(float sample);
 /* Bytes in one interleaved frame of src. */
 static size_t audio_convert_frame_bytes(const audio_pcm_fmt_t *fmt);
 
-/* Decimates mono S16 at fmt->rate_hz into 16 kHz using st->acc. */
+/* Decimates mono S16 at dec->in_rate into 16 kHz using st->acc. */
 static size_t audio_convert_decimate(audio_convert_t *st,
-                                     int16_t *dst,
-                                     size_t cap,
-                                     const int16_t *mono,
-                                     size_t count,
-                                     uint32_t in_rate);
+                                     const audio_convert_dec_t *dec);
 
 void audio_convert_reset(audio_convert_t *st)
 {
@@ -60,13 +64,14 @@ size_t audio_convert_samples(audio_convert_t *st,
     size_t i;
     for (i = 0; i < frames && written < dst_cap; i++) {
         int16_t mono = audio_convert_mix(src, i);
-        size_t n = audio_convert_decimate(st,
-                                          dst + written,
-                                          dst_cap - written,
-                                          &mono,
-                                          1,
-                                          src->fmt.rate_hz);
-        written += n;
+        audio_convert_dec_t dec = {
+            .dst = dst + written,
+            .cap = dst_cap - written,
+            .mono = &mono,
+            .count = 1,
+            .in_rate = src->fmt.rate_hz
+        };
+        written += audio_convert_decimate(st, &dec);
     }
     return written;
 }
@@ -127,26 +132,23 @@ static size_t audio_convert_frame_bytes(const audio_pcm_fmt_t *fmt)
 }
 
 static size_t audio_convert_decimate(audio_convert_t *st,
-                                     int16_t *dst,
-                                     size_t cap,
-                                     const int16_t *mono,
-                                     size_t count,
-                                     uint32_t in_rate)
+                                     const audio_convert_dec_t *dec)
 {
     assert(st != NULL);
-    assert(dst != NULL);
-    assert(mono != NULL);
-    if (in_rate == 0 || cap == 0)
+    assert(dec != NULL);
+    assert(dec->dst != NULL);
+    assert(dec->mono != NULL);
+    if (dec->in_rate == 0 || dec->cap == 0)
         return 0;
 
     size_t written = 0;
     size_t i;
-    for (i = 0; i < count && written < cap; i++) {
+    for (i = 0; i < dec->count && written < dec->cap; i++) {
         st->acc += (uint32_t)AUDIO_CVT_RATE_HZ;
-        if (st->acc < in_rate)
+        if (st->acc < dec->in_rate)
             continue;
-        st->acc -= in_rate;
-        dst[written] = mono[i];
+        st->acc -= dec->in_rate;
+        dec->dst[written] = dec->mono[i];
         written++;
     }
     return written;

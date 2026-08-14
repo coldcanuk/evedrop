@@ -223,7 +223,7 @@ bool audio_is_paused(const audio_t *ctx)
 
 audio_backend_id_t audio_preferred_backend(void)
 {
-#if defined(_WIN32) || defined(__MINGW32__) || defined(HAVE_WASAPI)
+#if defined(_WIN32) || defined(__MINGW32__)
     return AUDIO_BACKEND_WASAPI;
 #elif defined(HAVE_PIPEWIRE)
     return AUDIO_BACKEND_PIPEWIRE;
@@ -441,7 +441,7 @@ static audio_status_t audio_backend_read(audio_t *ctx, int16_t *frame)
 
 static audio_status_t audio_backend_list(const audio_list_t *spec)
 {
-#if defined(_WIN32) || defined(__MINGW32__) || defined(HAVE_WASAPI)
+#if defined(_WIN32) || defined(__MINGW32__)
     return audio_wasapi_list(spec);
 #else
 #ifdef HAVE_PIPEWIRE

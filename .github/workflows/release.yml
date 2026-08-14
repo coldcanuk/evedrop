@@ -41,32 +41,29 @@ jobs:
   build-linux-rpm:
     name: build-linux-rpm
     runs-on: ubuntu-latest
-    container:
-      image: fedora:latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install RPM build dependencies
+      - name: Build .rpm inside Fedora
         run: |
-          dnf install -y \
-            rpm-build rpmdevtools gcc make autoconf automake libtool \
-            pkgconf-pkg-config \
-            pipewire-devel pulseaudio-libs-devel libcurl-devel \
-            cjson-devel gtk4-devel libadwaita-devel git
-      - name: Build .rpm
-        run: |
-          mkdir -p build-aux m4
-          autoreconf -fi
-          ./configure
-          make dist
-          rpmdev-setuptree
-          cp evedrop-*.tar.xz /github/home/rpmbuild/SOURCES/ 2>/dev/null \
-            || cp evedrop-*.tar.xz "${HOME}/rpmbuild/SOURCES/"
-          rpmbuild -ba packaging/rpm/evedrop.spec
-          mkdir -p dist
-          find "${HOME}/rpmbuild/RPMS" /github/home/rpmbuild/RPMS -name '*.rpm' \
-            -not -name '*.src.rpm' 2>/dev/null | head -1 | \
-            xargs -I{} cp {} dist/evedrop-x86_64.rpm
-          ls -la dist
+          docker run --rm -v "$PWD":/src -w /src fedora:latest bash -lc '
+            set -eux
+            dnf install -y \
+              rpm-build rpmdevtools gcc make autoconf automake libtool \
+              pkgconf-pkg-config \
+              pipewire-devel pulseaudio-libs-devel libcurl-devel \
+              cjson-devel gtk4-devel libadwaita-devel git
+            mkdir -p build-aux m4
+            autoreconf -fi
+            ./configure
+            make dist
+            rpmdev-setuptree
+            cp evedrop-*.tar.xz /root/rpmbuild/SOURCES/
+            rpmbuild -ba packaging/rpm/evedrop.spec
+            mkdir -p dist
+            find /root/rpmbuild/RPMS -name "*.rpm" -not -name "*.src.rpm" \
+              | head -1 | xargs -I{} cp {} dist/evedrop-x86_64.rpm
+            ls -la dist
+          '
       - uses: actions/upload-artifact@v4
         with:
           name: linux-rpm
@@ -75,31 +72,31 @@ jobs:
   build-arch:
     name: build-arch
     runs-on: ubuntu-latest
-    container:
-      image: archlinux:latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Arch build dependencies
+      - name: Build Arch package inside archlinux
         run: |
-          pacman -Syu --noconfirm
-          pacman -S --noconfirm --needed \
-            base-devel git autoconf automake libtool pkgconf \
-            pipewire libpulse curl cjson gtk4 libadwaita
-      - name: Build Arch package
-        run: |
-          mkdir -p build-aux m4
-          autoreconf -fi
-          ./configure
-          make dist
-          useradd -m builder
-          install -d /home/builder/pkg
-          cp packaging/arch/PKGBUILD /home/builder/pkg/
-          cp evedrop-*.tar.xz /home/builder/pkg/
-          chown -R builder:builder /home/builder/pkg
-          su builder -c 'cd /home/builder/pkg && makepkg -f --noconfirm'
-          mkdir -p dist
-          cp /home/builder/pkg/evedrop-*.pkg.tar.zst dist/evedrop-x86_64.pkg.tar.zst
-          ls -la dist
+          docker run --rm -v "$PWD":/src -w /src archlinux:latest bash -lc '
+            set -eux
+            pacman -Syu --noconfirm
+            pacman -S --noconfirm --needed \
+              base-devel git autoconf automake libtool pkgconf \
+              pipewire libpulse curl cjson gtk4 libadwaita
+            mkdir -p build-aux m4
+            autoreconf -fi
+            ./configure
+            make dist
+            useradd -m builder
+            install -d /home/builder/pkg
+            cp packaging/arch/PKGBUILD /home/builder/pkg/
+            cp evedrop-*.tar.xz /home/builder/pkg/
+            chown -R builder:builder /home/builder/pkg
+            su builder -c "cd /home/builder/pkg && makepkg -f --noconfirm"
+            mkdir -p dist
+            cp /home/builder/pkg/evedrop-*.pkg.tar.zst \
+              dist/evedrop-x86_64.pkg.tar.zst
+            ls -la dist
+          '
       - uses: actions/upload-artifact@v4
         with:
           name: linux-arch
@@ -125,9 +122,7 @@ jobs:
             mingw-w64-x86_64-gtk4
             mingw-w64-x86_64-libadwaita
             mingw-w64-x86_64-nsis
-            autoconf
-            automake
-            libtool
+            mingw-w64-x86_64-autotools
             make
             zip
       - name: Configure, build, package

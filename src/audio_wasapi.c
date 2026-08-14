@@ -58,10 +58,10 @@ audio_status_t audio_wasapi_list(const audio_list_t *spec)
 #endif
 
 enum {
-    AUDIO_WASAPI_HNS     = 2000000,
-    AUDIO_WASAPI_STAGE   = 8192,
-    AUDIO_WASAPI_TMP     = 4096,
-    AUDIO_WASAPI_SLEEP   = 10,
+    AUDIO_WASAPI_HNS      = 2000000,
+    AUDIO_WASAPI_STAGE    = 8192,
+    AUDIO_WASAPI_TMP      = 4096,
+    AUDIO_WASAPI_SLEEP    = 10,
     AUDIO_WASAPI_FLOAT_ID = 3
 };
 
@@ -89,21 +89,29 @@ static void audio_wasapi_note_format(audio_wasapi_t *w);
 static bool audio_wasapi_is_float(const WAVEFORMATEX *fmt);
 static audio_status_t audio_wasapi_utf8(char *out, size_t cap, LPCWSTR wide);
 static bool audio_wasapi_match(IMMDevice *dev, const char *want);
+static int audio_wasapi_com_enter(void);
+static void audio_wasapi_com_leave(int owned);
+static void audio_wasapi_fill_row(audio_device_t *row, IMMDevice *dev);
+static void audio_wasapi_fill_name(audio_device_t *row, IMMDevice *dev);
+static audio_status_t audio_wasapi_enum(const audio_list_t *spec,
+                                        IMMDeviceCollection *col);
 
 audio_status_t audio_wasapi_open(audio_backend_t **out, const char *device)
 {
+    audio_backend_t *be;
+    audio_wasapi_t *w;
+    HRESULT hr;
+
     if (out == NULL)
         return AUDIO_ERR_ARG;
-
-    audio_backend_t *be = calloc(1, sizeof(*be));
-    audio_wasapi_t *w = calloc(1, sizeof(*w));
+    be = calloc(1, sizeof(*be));
+    w = calloc(1, sizeof(*w));
     if (be == NULL || w == NULL) {
         free(be);
         free(w);
         return AUDIO_ERR_ALLOC;
     }
-
-    HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     if (SUCCEEDED(hr))
         w->com_ok = 1;
     else if (hr != RPC_E_CHANGED_MODE) {
@@ -111,16 +119,13 @@ audio_status_t audio_wasapi_open(audio_backend_t **out, const char *device)
         free(be);
         return AUDIO_ERR_BACKEND;
     }
-
     be->id = AUDIO_BACKEND_WASAPI;
     be->impl = w;
     be->read_fn = audio_wasapi_read;
     be->close_fn = audio_wasapi_free;
-
-    audio_status_t st = audio_wasapi_build(w, device);
-    if (st != AUDIO_OK) {
+    if (audio_wasapi_build(w, device) != AUDIO_OK) {
         audio_wasapi_free(be);
-        return st;
+        return AUDIO_ERR_BACKEND;
     }
     *out = be;
     return AUDIO_OK;
@@ -133,10 +138,11 @@ void audio_wasapi_close(audio_backend_t *be)
 
 audio_status_t audio_wasapi_read(audio_backend_t *be, int16_t *frame)
 {
+    audio_wasapi_t *w;
+
     if (be == NULL || be->impl == NULL || frame == NULL)
         return AUDIO_ERR_ARG;
-
-    audio_wasapi_t *w = be->impl;
+    w = be->impl;
     while (w->stage_n < (size_t)AUDIO_FRAME_SAMPLES) {
         audio_status_t st = audio_wasapi_pull(w);
         if (st != AUDIO_OK)
@@ -152,81 +158,108 @@ audio_status_t audio_wasapi_read(audio_backend_t *be, int16_t *frame)
 
 audio_status_t audio_wasapi_list(const audio_list_t *spec)
 {
-    if (spec == NULL || spec->out == NULL || spec->out_count == NULL)
-        return AUDIO_ERR_ARG;
-
-    int com_ok = 0;
-    HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    if (SUCCEEDED(hr))
-        com_ok = 1;
-    else if (hr != RPC_E_CHANGED_MODE)
-        return AUDIO_ERR_BACKEND;
-
+    int com;
     IMMDeviceEnumerator *en = NULL;
     IMMDeviceCollection *col = NULL;
+    HRESULT hr;
+
+    if (spec == NULL || spec->out == NULL || spec->out_count == NULL)
+        return AUDIO_ERR_ARG;
+    com = audio_wasapi_com_enter();
+    if (com < 0)
+        return AUDIO_ERR_BACKEND;
     hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL,
                           &IID_IMMDeviceEnumerator, (void **)&en);
     if (FAILED(hr)) {
-        if (com_ok)
-            CoUninitialize();
+        audio_wasapi_com_leave(com);
         return AUDIO_ERR_BACKEND;
     }
-    hr = IMMDeviceEnumerator_EnumAudioEndpoints(en, eRender, DEVICE_STATE_ACTIVE, &col);
+    hr = IMMDeviceEnumerator_EnumAudioEndpoints(en, eRender,
+                                                DEVICE_STATE_ACTIVE, &col);
     if (FAILED(hr)) {
         IMMDeviceEnumerator_Release(en);
-        if (com_ok)
-            CoUninitialize();
+        audio_wasapi_com_leave(com);
         return AUDIO_ERR_BACKEND;
     }
+    (void)audio_wasapi_enum(spec, col);
+    IMMDeviceCollection_Release(col);
+    IMMDeviceEnumerator_Release(en);
+    audio_wasapi_com_leave(com);
+    return AUDIO_OK;
+}
 
+static int audio_wasapi_com_enter(void)
+{
+    HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (SUCCEEDED(hr))
+        return 1;
+    if (hr == RPC_E_CHANGED_MODE)
+        return 0;
+    return -1;
+}
+
+static void audio_wasapi_com_leave(int owned)
+{
+    if (owned > 0)
+        CoUninitialize();
+}
+
+static void audio_wasapi_fill_name(audio_device_t *row, IMMDevice *dev)
+{
+    LPWSTR wid = NULL;
+    IPropertyStore *store = NULL;
+    PROPVARIANT pv;
+
+    if (SUCCEEDED(IMMDevice_GetId(dev, &wid)) && wid != NULL) {
+        (void)audio_wasapi_utf8(row->name, sizeof(row->name), wid);
+        CoTaskMemFree(wid);
+    }
+    if (FAILED(IMMDevice_OpenPropertyStore(dev, STGM_READ, &store)))
+        return;
+    PropVariantInit(&pv);
+    if (SUCCEEDED(IPropertyStore_GetValue(store, &PKEY_Device_FriendlyName, &pv)) &&
+        pv.vt == VT_LPWSTR && pv.pwszVal != NULL)
+        (void)audio_wasapi_utf8(row->description,
+                                sizeof(row->description),
+                                pv.pwszVal);
+    PropVariantClear(&pv);
+    IPropertyStore_Release(store);
+}
+
+static void audio_wasapi_fill_row(audio_device_t *row, IMMDevice *dev)
+{
+    memset(row, 0, sizeof(*row));
+    row->is_monitor = true;
+    audio_wasapi_fill_name(row, dev);
+}
+
+static audio_status_t audio_wasapi_enum(const audio_list_t *spec,
+                                        IMMDeviceCollection *col)
+{
     UINT n = 0;
-    IMMDeviceCollection_GetCount(col, &n);
     size_t count = 0;
     UINT i;
+
+    IMMDeviceCollection_GetCount(col, &n);
     for (i = 0; i < n && count < spec->cap; i++) {
         IMMDevice *dev = NULL;
         if (FAILED(IMMDeviceCollection_Item(col, i, &dev)) || dev == NULL)
             continue;
-
-        audio_device_t *row = &spec->out[count];
-        memset(row, 0, sizeof(*row));
-        row->is_monitor = true;
-
-        LPWSTR wid = NULL;
-        if (SUCCEEDED(IMMDevice_GetId(dev, &wid)) && wid != NULL) {
-            (void)audio_wasapi_utf8(row->name, sizeof(row->name), wid);
-            CoTaskMemFree(wid);
-        }
-
-        IPropertyStore *store = NULL;
-        if (SUCCEEDED(IMMDevice_OpenPropertyStore(dev, STGM_READ, &store))) {
-            PROPVARIANT pv;
-            PropVariantInit(&pv);
-            if (SUCCEEDED(IPropertyStore_GetValue(store, &PKEY_Device_FriendlyName, &pv)) &&
-                pv.vt == VT_LPWSTR && pv.pwszVal != NULL)
-                (void)audio_wasapi_utf8(row->description,
-                                        sizeof(row->description),
-                                        pv.pwszVal);
-            PropVariantClear(&pv);
-            IPropertyStore_Release(store);
-        }
+        audio_wasapi_fill_row(&spec->out[count], dev);
         IMMDevice_Release(dev);
         count++;
     }
-
-    IMMDeviceCollection_Release(col);
-    IMMDeviceEnumerator_Release(en);
-    if (com_ok)
-        CoUninitialize();
     *spec->out_count = count;
     return AUDIO_OK;
 }
 
 static void audio_wasapi_free(audio_backend_t *be)
 {
+    audio_wasapi_t *w;
+
     if (be == NULL)
         return;
-    audio_wasapi_t *w = be->impl;
+    w = be->impl;
     if (w == NULL) {
         free(be);
         return;
@@ -256,29 +289,28 @@ static audio_status_t audio_wasapi_build(audio_wasapi_t *w, const char *device)
                                   (void **)&w->enumerator);
     if (FAILED(hr))
         return AUDIO_ERR_BACKEND;
-    audio_status_t st = audio_wasapi_pick(w, device);
-    if (st != AUDIO_OK)
-        return st;
+    if (audio_wasapi_pick(w, device) != AUDIO_OK)
+        return AUDIO_ERR_BACKEND;
     return audio_wasapi_start(w);
 }
 
 static audio_status_t audio_wasapi_pick(audio_wasapi_t *w, const char *device)
 {
+    IMMDeviceCollection *col = NULL;
+    HRESULT hr;
+    UINT n = 0;
+    UINT i;
+
     if (device == NULL || device[0] == '\0') {
-        HRESULT hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(
+        hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(
             w->enumerator, eRender, eConsole, &w->device);
         return FAILED(hr) ? AUDIO_ERR_BACKEND : AUDIO_OK;
     }
-
-    IMMDeviceCollection *col = NULL;
-    HRESULT hr = IMMDeviceEnumerator_EnumAudioEndpoints(
+    hr = IMMDeviceEnumerator_EnumAudioEndpoints(
         w->enumerator, eRender, DEVICE_STATE_ACTIVE, &col);
     if (FAILED(hr))
         return AUDIO_ERR_BACKEND;
-
-    UINT n = 0;
     IMMDeviceCollection_GetCount(col, &n);
-    UINT i;
     for (i = 0; i < n && w->device == NULL; i++) {
         IMMDevice *dev = NULL;
         if (FAILED(IMMDeviceCollection_Item(col, i, &dev)) || dev == NULL)
@@ -294,14 +326,15 @@ static audio_status_t audio_wasapi_pick(audio_wasapi_t *w, const char *device)
 
 static audio_status_t audio_wasapi_start(audio_wasapi_t *w)
 {
-    HRESULT hr = IMMDevice_Activate(w->device, &IID_IAudioClient, CLSCTX_ALL,
-                                    NULL, (void **)&w->client);
+    HRESULT hr;
+
+    hr = IMMDevice_Activate(w->device, &IID_IAudioClient, CLSCTX_ALL,
+                            NULL, (void **)&w->client);
     if (FAILED(hr))
         return AUDIO_ERR_BACKEND;
     hr = IAudioClient_GetMixFormat(w->client, &w->mix);
     if (FAILED(hr) || w->mix == NULL)
         return AUDIO_ERR_BACKEND;
-
     audio_wasapi_note_format(w);
     hr = IAudioClient_Initialize(w->client,
                                  AUDCLNT_SHAREMODE_SHARED,
@@ -334,33 +367,35 @@ static void audio_wasapi_note_format(audio_wasapi_t *w)
 
 static bool audio_wasapi_is_float(const WAVEFORMATEX *fmt)
 {
+    const WAVEFORMATEXTENSIBLE *ext;
+
     if (fmt->wFormatTag == WAVE_FORMAT_IEEE_FLOAT)
         return true;
     if (fmt->wFormatTag != WAVE_FORMAT_EXTENSIBLE)
         return false;
-    const WAVEFORMATEXTENSIBLE *ext = (const WAVEFORMATEXTENSIBLE *)fmt;
+    ext = (const WAVEFORMATEXTENSIBLE *)fmt;
     return ext->SubFormat.Data1 == (unsigned long)AUDIO_WASAPI_FLOAT_ID;
 }
 
 static audio_status_t audio_wasapi_pull(audio_wasapi_t *w)
 {
     UINT32 packet = 0;
-    HRESULT hr = IAudioCaptureClient_GetNextPacketSize(w->capture, &packet);
+    BYTE *data = NULL;
+    UINT32 frames = 0;
+    DWORD flags = 0;
+    HRESULT hr;
+
+    hr = IAudioCaptureClient_GetNextPacketSize(w->capture, &packet);
     if (FAILED(hr))
         return AUDIO_ERR_IO;
     if (packet == 0) {
         Sleep(AUDIO_WASAPI_SLEEP);
         return AUDIO_OK;
     }
-
-    BYTE *data = NULL;
-    UINT32 frames = 0;
-    DWORD flags = 0;
     hr = IAudioCaptureClient_GetBuffer(w->capture, &data, &frames, &flags,
                                        NULL, NULL);
     if (FAILED(hr))
         return AUDIO_ERR_IO;
-
     if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) == 0 && data != NULL) {
         size_t width = (w->fmt.sample_fmt == (uint16_t)AUDIO_CVT_F32)
             ? sizeof(float)
@@ -373,22 +408,22 @@ static audio_status_t audio_wasapi_pull(audio_wasapi_t *w)
         size_t room = (size_t)AUDIO_WASAPI_STAGE - w->stage_n;
         if (room > (size_t)AUDIO_WASAPI_TMP)
             room = (size_t)AUDIO_WASAPI_TMP;
-        size_t n = audio_convert_samples(&w->cvt,
-                                         w->stage + w->stage_n,
-                                         room,
-                                         &src);
-        w->stage_n += n;
+        w->stage_n += audio_convert_samples(&w->cvt,
+                                            w->stage + w->stage_n,
+                                            room,
+                                            &src);
     }
-
     IAudioCaptureClient_ReleaseBuffer(w->capture, frames);
     return AUDIO_OK;
 }
 
 static audio_status_t audio_wasapi_utf8(char *out, size_t cap, LPCWSTR wide)
 {
+    int n;
+
     if (out == NULL || cap == 0 || wide == NULL)
         return AUDIO_ERR_ARG;
-    int n = WideCharToMultiByte(CP_UTF8, 0, wide, -1, out, (int)cap, NULL, NULL);
+    n = WideCharToMultiByte(CP_UTF8, 0, wide, -1, out, (int)cap, NULL, NULL);
     if (n <= 0) {
         out[0] = '\0';
         return AUDIO_ERR_IO;
@@ -402,17 +437,16 @@ static bool audio_wasapi_match(IMMDevice *dev, const char *want)
     char id[AUDIO_NAME_MAX];
     char nice[AUDIO_DESC_MAX];
     LPWSTR wid = NULL;
+    IPropertyStore *store = NULL;
+    PROPVARIANT pv;
+
     id[0] = '\0';
     nice[0] = '\0';
-
     if (SUCCEEDED(IMMDevice_GetId(dev, &wid)) && wid != NULL) {
         (void)audio_wasapi_utf8(id, sizeof(id), wid);
         CoTaskMemFree(wid);
     }
-
-    IPropertyStore *store = NULL;
     if (SUCCEEDED(IMMDevice_OpenPropertyStore(dev, STGM_READ, &store))) {
-        PROPVARIANT pv;
         PropVariantInit(&pv);
         if (SUCCEEDED(IPropertyStore_GetValue(store, &PKEY_Device_FriendlyName, &pv)) &&
             pv.vt == VT_LPWSTR && pv.pwszVal != NULL)

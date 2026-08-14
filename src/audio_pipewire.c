@@ -80,10 +80,22 @@ typedef struct {
     struct pw_main_loop *loop;
 } audio_pw_list_t;
 
+typedef struct {
+    struct pw_context  *ctx;
+    struct pw_core     *core;
+    struct pw_registry *reg;
+} audio_pw_conn_t;
+
 static pthread_once_t audio_pw_once_ctl = PTHREAD_ONCE_INIT;
 
 static void audio_pw_once(void);
 static void audio_pw_free(audio_backend_t *be);
+static audio_status_t audio_pw_alloc(audio_backend_t **out_be, audio_pw_t **out_pw);
+static audio_status_t audio_pw_sync_init(audio_pw_t *pw);
+static void audio_pw_wire(audio_backend_t *be, audio_pw_t *pw);
+static audio_status_t audio_pw_boot_loop(audio_pw_t *pw);
+static audio_status_t audio_pw_list_bind(audio_pw_list_t *acc, audio_pw_conn_t *conn);
+static void audio_pw_list_teardown(audio_pw_list_t *acc, audio_pw_conn_t *conn);
 static void audio_pw_on_process(void *data);
 static void audio_pw_on_param(void *data, uint32_t id, const struct spa_pod *param);
 static void audio_pw_on_state(void *data,
@@ -124,53 +136,22 @@ static const struct pw_core_events audio_pw_core_events = {
 
 audio_status_t audio_pw_open(audio_backend_t **out, const char *device)
 {
+    audio_backend_t *be = NULL;
+    audio_pw_t *pw = NULL;
+    audio_status_t st;
+
     if (out == NULL)
         return AUDIO_ERR_ARG;
-
     (void)pthread_once(&audio_pw_once_ctl, audio_pw_once);
-
-    audio_backend_t *be = calloc(1, sizeof(*be));
-    audio_pw_t *pw = calloc(1, sizeof(*pw));
-    if (be == NULL || pw == NULL) {
-        free(be);
-        free(pw);
-        return AUDIO_ERR_ALLOC;
-    }
-    if (pthread_mutex_init(&pw->qlock, NULL) != 0) {
-        free(pw);
-        free(be);
-        return AUDIO_ERR_ALLOC;
-    }
-    if (pthread_cond_init(&pw->qcv, NULL) != 0) {
-        pthread_mutex_destroy(&pw->qlock);
-        free(pw);
-        free(be);
-        return AUDIO_ERR_ALLOC;
-    }
-
-    pw->fmt.rate_hz = AUDIO_RATE_HZ;
-    pw->fmt.channels = AUDIO_CHANNELS;
-    pw->fmt.sample_fmt = (uint16_t)AUDIO_CVT_S16;
-    pw->loop = pw_thread_loop_new(AUDIO_APP_NAME, NULL);
-    if (pw->loop == NULL) {
-        pthread_cond_destroy(&pw->qcv);
-        pthread_mutex_destroy(&pw->qlock);
-        free(pw);
-        free(be);
-        return AUDIO_ERR_BACKEND;
-    }
-
-    be->id = AUDIO_BACKEND_PIPEWIRE;
-    be->impl = pw;
-    be->read_fn = audio_pw_read;
-    be->close_fn = audio_pw_free;
-
-    if (pw_thread_loop_start(pw->loop) < 0) {
+    st = audio_pw_alloc(&be, &pw);
+    if (st != AUDIO_OK)
+        return st;
+    if (audio_pw_boot_loop(pw) != AUDIO_OK) {
         audio_pw_free(be);
         return AUDIO_ERR_BACKEND;
     }
     pw_thread_loop_lock(pw->loop);
-    audio_status_t st = audio_pw_connect(pw, device);
+    st = audio_pw_connect(pw, device);
     pw_thread_loop_unlock(pw->loop);
     if (st != AUDIO_OK) {
         audio_pw_free(be);
@@ -207,58 +188,116 @@ audio_status_t audio_pw_read(audio_backend_t *be, int16_t *frame)
 
 audio_status_t audio_pw_list(const audio_list_t *spec)
 {
-    if (spec == NULL || spec->out == NULL || spec->out_count == NULL)
-        return AUDIO_ERR_ARG;
-
-    (void)pthread_once(&audio_pw_once_ctl, audio_pw_once);
-
-    audio_pw_list_t acc = {
-        .out = spec->out,
-        .cap = spec->cap,
-        .count = 0,
-        .loop = pw_main_loop_new(NULL)
-    };
-    if (acc.loop == NULL)
-        return AUDIO_ERR_ALLOC;
-
-    struct pw_context *ctx = pw_context_new(pw_main_loop_get_loop(acc.loop),
-                                            NULL, 0);
-    struct pw_core *core = NULL;
-    struct pw_registry *reg = NULL;
+    audio_pw_conn_t conn = {0};
     struct spa_hook core_hook;
     struct spa_hook reg_hook;
+    audio_pw_list_t acc;
 
-    memset(&core_hook, 0, sizeof(core_hook));
-    memset(&reg_hook, 0, sizeof(reg_hook));
-    if (ctx != NULL)
-        core = pw_context_connect(ctx, NULL, 0);
-    if (core != NULL)
-        reg = pw_core_get_registry(core, PW_VERSION_REGISTRY, 0);
-    if (reg == NULL) {
-        if (core != NULL)
-            pw_core_disconnect(core);
-        if (ctx != NULL)
-            pw_context_destroy(ctx);
-        pw_main_loop_destroy(acc.loop);
+    if (spec == NULL || spec->out == NULL || spec->out_count == NULL)
+        return AUDIO_ERR_ARG;
+    (void)pthread_once(&audio_pw_once_ctl, audio_pw_once);
+    acc.out = spec->out;
+    acc.cap = spec->cap;
+    acc.count = 0;
+    acc.loop = pw_main_loop_new(NULL);
+    if (acc.loop == NULL)
+        return AUDIO_ERR_ALLOC;
+    if (audio_pw_list_bind(&acc, &conn) != AUDIO_OK) {
+        audio_pw_list_teardown(&acc, &conn);
         return AUDIO_ERR_BACKEND;
     }
-
-    pw_core_add_listener(core, &core_hook, &audio_pw_core_events, &acc);
-    pw_registry_add_listener(reg, &reg_hook, &audio_pw_reg_events, &acc);
-    pw_core_sync(core, PW_ID_CORE, 0);
+    memset(&core_hook, 0, sizeof(core_hook));
+    memset(&reg_hook, 0, sizeof(reg_hook));
+    pw_core_add_listener(conn.core, &core_hook, &audio_pw_core_events, &acc);
+    pw_registry_add_listener(conn.reg, &reg_hook, &audio_pw_reg_events, &acc);
+    pw_core_sync(conn.core, PW_ID_CORE, 0);
     pw_main_loop_run(acc.loop);
-
-    pw_proxy_destroy((struct pw_proxy *)reg);
-    pw_core_disconnect(core);
-    pw_context_destroy(ctx);
-    pw_main_loop_destroy(acc.loop);
     *spec->out_count = acc.count;
+    audio_pw_list_teardown(&acc, &conn);
     return AUDIO_OK;
 }
 
 static void audio_pw_once(void)
 {
     pw_init(NULL, NULL);
+}
+
+static audio_status_t audio_pw_sync_init(audio_pw_t *pw)
+{
+    if (pthread_mutex_init(&pw->qlock, NULL) != 0)
+        return AUDIO_ERR_ALLOC;
+    if (pthread_cond_init(&pw->qcv, NULL) != 0) {
+        pthread_mutex_destroy(&pw->qlock);
+        return AUDIO_ERR_ALLOC;
+    }
+    return AUDIO_OK;
+}
+
+static void audio_pw_wire(audio_backend_t *be, audio_pw_t *pw)
+{
+    pw->fmt.rate_hz = AUDIO_RATE_HZ;
+    pw->fmt.channels = AUDIO_CHANNELS;
+    pw->fmt.sample_fmt = (uint16_t)AUDIO_CVT_S16;
+    be->id = AUDIO_BACKEND_PIPEWIRE;
+    be->impl = pw;
+    be->read_fn = audio_pw_read;
+    be->close_fn = audio_pw_free;
+}
+
+static audio_status_t audio_pw_alloc(audio_backend_t **out_be, audio_pw_t **out_pw)
+{
+    audio_backend_t *be = calloc(1, sizeof(*be));
+    audio_pw_t *pw = calloc(1, sizeof(*pw));
+
+    if (be == NULL || pw == NULL) {
+        free(be);
+        free(pw);
+        return AUDIO_ERR_ALLOC;
+    }
+    if (audio_pw_sync_init(pw) != AUDIO_OK) {
+        free(pw);
+        free(be);
+        return AUDIO_ERR_ALLOC;
+    }
+    audio_pw_wire(be, pw);
+    *out_be = be;
+    *out_pw = pw;
+    return AUDIO_OK;
+}
+
+static audio_status_t audio_pw_boot_loop(audio_pw_t *pw)
+{
+    pw->loop = pw_thread_loop_new(AUDIO_APP_NAME, NULL);
+    if (pw->loop == NULL)
+        return AUDIO_ERR_BACKEND;
+    if (pw_thread_loop_start(pw->loop) < 0)
+        return AUDIO_ERR_BACKEND;
+    return AUDIO_OK;
+}
+
+static audio_status_t audio_pw_list_bind(audio_pw_list_t *acc, audio_pw_conn_t *conn)
+{
+    conn->ctx = pw_context_new(pw_main_loop_get_loop(acc->loop), NULL, 0);
+    if (conn->ctx != NULL)
+        conn->core = pw_context_connect(conn->ctx, NULL, 0);
+    if (conn->core != NULL)
+        conn->reg = pw_core_get_registry(conn->core, PW_VERSION_REGISTRY, 0);
+    if (conn->reg == NULL)
+        return AUDIO_ERR_BACKEND;
+    return AUDIO_OK;
+}
+
+static void audio_pw_list_teardown(audio_pw_list_t *acc, audio_pw_conn_t *conn)
+{
+    if (conn->reg != NULL)
+        pw_proxy_destroy((struct pw_proxy *)conn->reg);
+    if (conn->core != NULL)
+        pw_core_disconnect(conn->core);
+    if (conn->ctx != NULL)
+        pw_context_destroy(conn->ctx);
+    if (acc->loop != NULL)
+        pw_main_loop_destroy(acc->loop);
+    acc->loop = NULL;
 }
 
 static void audio_pw_free(audio_backend_t *be)
@@ -288,36 +327,30 @@ static void audio_pw_free(audio_backend_t *be)
 
 static audio_status_t audio_pw_connect(audio_pw_t *pw, const char *device)
 {
-    assert(pw != NULL);
+    uint8_t buffer[AUDIO_PW_POD];
+    const struct spa_pod *params[1];
+    uint32_t flags;
+    int rc;
 
+    assert(pw != NULL);
     pw->context = pw_context_new(pw_thread_loop_get_loop(pw->loop), NULL, 0);
     if (pw->context == NULL)
         return AUDIO_ERR_BACKEND;
     pw->core = pw_context_connect(pw->context, NULL, 0);
     if (pw->core == NULL)
         return AUDIO_ERR_BACKEND;
-
     pw->stream = pw_stream_new(pw->core, AUDIO_APP_NAME, audio_pw_props(device));
     if (pw->stream == NULL)
         return AUDIO_ERR_BACKEND;
-
     pw_stream_add_listener(pw->stream, &pw->hook, &audio_pw_stream_events, pw);
-
-    uint8_t buffer[AUDIO_PW_POD];
-    const struct spa_pod *params[1];
     params[0] = audio_pw_format_pod(buffer, sizeof(buffer));
     if (params[0] == NULL)
         return AUDIO_ERR_BACKEND;
-
-    uint32_t flags = (uint32_t)(PW_STREAM_FLAG_AUTOCONNECT |
-                                PW_STREAM_FLAG_MAP_BUFFERS |
-                                PW_STREAM_FLAG_RT_PROCESS);
-    int rc = pw_stream_connect(pw->stream,
-                               PW_DIRECTION_INPUT,
-                               PW_ID_ANY,
-                               flags,
-                               params,
-                               1);
+    flags = (uint32_t)(PW_STREAM_FLAG_AUTOCONNECT |
+                       PW_STREAM_FLAG_MAP_BUFFERS |
+                       PW_STREAM_FLAG_RT_PROCESS);
+    rc = pw_stream_connect(pw->stream, PW_DIRECTION_INPUT, PW_ID_ANY,
+                           flags, params, 1);
     if (rc < 0)
         return AUDIO_ERR_BACKEND;
     return AUDIO_OK;
@@ -355,22 +388,22 @@ static void audio_pw_on_process(void *data)
 {
     audio_pw_t *pw = data;
     struct pw_buffer *buf = pw_stream_dequeue_buffer(pw->stream);
+    struct spa_data *d;
+    audio_convert_src_t src;
+    int16_t tmp[AUDIO_PW_TMP];
+    size_t n;
+
     if (buf == NULL || buf->buffer == NULL)
         return;
-
-    struct spa_data *d = &buf->buffer->datas[0];
+    d = &buf->buffer->datas[0];
     if (d->data == NULL || d->chunk == NULL) {
         pw_stream_queue_buffer(pw->stream, buf);
         return;
     }
-
-    audio_convert_src_t src = {
-        .bytes = (const uint8_t *)d->data + d->chunk->offset,
-        .nbytes = (size_t)d->chunk->size,
-        .fmt = pw->fmt
-    };
-    int16_t tmp[AUDIO_PW_TMP];
-    size_t n = audio_convert_samples(&pw->cvt, tmp, AUDIO_PW_TMP, &src);
+    src.bytes = (const uint8_t *)d->data + d->chunk->offset;
+    src.nbytes = (size_t)d->chunk->size;
+    src.fmt = pw->fmt;
+    n = audio_convert_samples(&pw->cvt, tmp, AUDIO_PW_TMP, &src);
     audio_pw_queue_samples(pw, tmp, n);
     pw_stream_queue_buffer(pw->stream, buf);
 }
@@ -445,6 +478,7 @@ static uint16_t audio_pw_spa_fmt(enum spa_audio_format fmt)
     return (uint16_t)AUDIO_CVT_S16;
 }
 
+/* Deviation: PipeWire registry callback signature is frozen. */
 static void audio_pw_registry_global(void *data,
                                      uint32_t id,
                                      uint32_t permissions,

@@ -6,6 +6,7 @@
 - WASAPI shared-mode loopback on Windows 11 (MinGW / `_WIN32`).
 - `./configure --with-target-os=linux|windows` and `--host=` cross builds.
 - Native packaging: Debian `.deb`, Fedora/RHEL `.rpm`, Arch `PKGBUILD`, NSIS.
+- Pulse fallback opens the default sink monitor, not the microphone.
 - GitHub Actions release workflow on `v*.*.*` tags.
 
 ## 0.1.0 — 2026-08-13

@@ -37,8 +37,8 @@ m4_ifdef([PKG_PROG_PKG_CONFIG], [PKG_PROG_PKG_CONFIG], [
 ])
 
 # ---------------------------------------------------------------------------
-# Host OS family (--with-target-os=linux|windows, plus $host_os)
-# Use with --host=x86_64-w64-mingw32 for MinGW-w64 cross builds.
+# Host OS family. Autoconf reserves --target, so the flag is --with-target-os=
+# (the documented spelling of --target-os=). Pair with --host= for MinGW.
 # ---------------------------------------------------------------------------
 AC_ARG_WITH([target-os],
     [AS_HELP_STRING([--with-target-os=linux|windows],
@@ -104,7 +104,7 @@ AS_IF([test "x$evedrop_os_family" = xwindows],
        AS_IF([test "x$with_wasapi" != xno],
              [have_wasapi=yes
               AC_DEFINE([HAVE_WASAPI], [1], [Define if WASAPI loopback is used])
-              EVEDROP_WIN32_LIBS="-lole32 -luuid -lavrt -lksuser -lwinmm"])],
+              EVEDROP_WIN32_LIBS="-lole32 -luuid"])],
       [AS_IF([test "x$with_pulse" = xauto], [with_pulse=yes])
        AS_IF([test "x$with_pipewire" = xauto], [with_pipewire=yes])])
 AC_SUBST([EVEDROP_WIN32_LIBS])

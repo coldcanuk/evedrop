@@ -1,4 +1,4 @@
-evedrop (0.1.0-1) unstable; urgency=medium
+evedrop (0.1.0) unstable; urgency=medium
 
   * Initial packaged release.
   * PipeWire primary capture with PulseAudio fallback.
