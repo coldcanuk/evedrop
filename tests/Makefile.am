@@ -36,11 +36,13 @@ test_session_LDADD = $(CJSON_LIBS)
 test_session_CFLAGS = $(AM_CFLAGS) $(CJSON_CFLAGS)
 test_queue_LDADD = $(CJSON_LIBS)
 test_queue_CFLAGS = $(AM_CFLAGS) $(CJSON_CFLAGS)
-test_models_LDADD = $(CJSON_LIBS)
-test_models_CFLAGS = $(AM_CFLAGS) $(CJSON_CFLAGS)
+test_models_LDADD = $(CJSON_LIBS) $(CURL_LIBS)
+test_models_CFLAGS = $(AM_CFLAGS) $(CJSON_CFLAGS) $(CURL_CFLAGS)
 else
 test_config_SOURCES += $(top_srcdir)/third_party/cJSON/cJSON.c
 test_session_SOURCES += $(top_srcdir)/third_party/cJSON/cJSON.c
 test_queue_SOURCES += $(top_srcdir)/third_party/cJSON/cJSON.c
 test_models_SOURCES += $(top_srcdir)/third_party/cJSON/cJSON.c
+test_models_LDADD = $(CURL_LIBS)
+test_models_CFLAGS = $(AM_CFLAGS) $(CURL_CFLAGS)
 endif
