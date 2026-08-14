@@ -1,94 +1,104 @@
 # evedrop research synthesis
 
-Date: 2026-08-13
-Repo: https://github.com/coldcanuk/evedrop (LICENSE + .gitignore only)
-Style: 7etsuo/write-legible-c C11 machine-legibility standard
+Date: 2026-08-14
+Repo: https://github.com/coldcanuk/evedrop
+Style: write-legible-c C11
 
-## Goal
+## Locked product decisions (2026-08-13)
 
-A production C11 Linux app that captures system audio loopback, chunks it
-in memory as WAV, and transcribes via BYOK providers, configured from a
-native GTK4 / Libadwaita UI.
+| # | Decision |
+|---|----------|
+| 1B | Linux config `~/.config/evedrop/`; Linux data `~/.evedrop/`. Windows config `%APPDATA%\evedrop\`; Windows data `%USERPROFILE%\.evedrop\`. |
+| 2 | “Extract audio” = capture **whatever is playing** (loopback), encode **MP3 with ffmpeg**. Not demuxing a local video file. |
+| 3A | In-app **queue**: add / run now / run next / retry. No cron, no Task Scheduler. |
+| 4B | Live (and batch) transcripts are **JSONL** (ts, provider, kind, text). |
+| 5B | Live MP3 is an **optional checkbox, default off**. |
+| 6 | User rebuilt `main` (`4f05640`) and installed. Expand/resize still required to be obvious and Y-axis must drag. |
 
-## Host and libraries
+## Why height-only-X and “no expanders”
 
-- Target desktop: Pop!_OS / COSMIC (PipeWire + pipewire-pulse).
-- PulseAudio `libpulse` + `libpulse-simple` work on PipeWire via
-  `pipewire-pulse`. That is the reliable loopback path: record a
-  `.monitor` source with `pa_simple_new(..., PA_STREAM_RECORD, name, ...)`.
-- Native `libpipewire-0.3` is optional. Configure prefers it when present
-  and falls back to Pulse. Device listing uses `pa_context_get_source_info_list`
-  so monitors show up even when the capture backend is PipeWire.
-- Sample format for Whisper-class models: 16 kHz, mono, PCM16 LE.
-- Networking: libcurl mime API (in-memory multipart, no temp files).
-- JSON: cJSON (`libcjson`).
-- UI: GTK 4 + Libadwaita (`gtk4`, `libadwaita-1`) for COSMIC dark/light sync.
+Verified on Pop!_OS / COSMIC + GTK4 / Libadwaita:
 
-## Provider wire formats (verified 2026-08)
+1. `AdwApplicationWindow` wraps `AdwBreakpointBin`. That widget publishes a
+   **height-for-width** min hint equal to the content’s natural height. The
+   compositor then offers only an X-axis grip. Maximize still works because
+   it bypasses GTK hints.
+2. `gtk_widget_set_size_request` on the **window** writes the same hint.
+3. `AdwViewStack` defaults to `vhomogeneous=TRUE`, so the tallest page
+   (preferences + five cards) becomes the window minimum.
+4. `AdwExpanderRow` in a preferences list looks like a static row on
+   COSMIC — no readable disclosure triangle.
 
-| Provider   | Endpoint                                      | Body                         | Auth                          | Default model            |
-|------------|-----------------------------------------------|------------------------------|-------------------------------|--------------------------|
-| OpenAI     | `{base}/audio/transcriptions`                 | multipart `file` + `model`   | `Authorization: Bearer`       | `whisper-1`              |
-| xAI        | `https://api.x.ai/v1/stt`                     | multipart `file`             | `Authorization: Bearer`       | (server default)         |
-| OpenRouter | `https://openrouter.ai/api/v1/audio/transcriptions` | multipart **or** JSON `input_audio` | `Authorization: Bearer` | `openai/whisper-1` |
-| Custom     | `{base}/audio/transcriptions`                 | same as OpenAI               | `Authorization: Bearer`       | caller-supplied          |
-| Anthropic  | `https://api.anthropic.com/v1/messages`       | JSON messages + audio block  | `x-api-key` + `anthropic-version` | `claude-sonnet-4-5` |
+Mitigations that survive COSMIC:
 
-Anthropic still has no dedicated STT route. evedrop sends a Messages
-request with a base64 `audio/wav` content block and a "return only the
-transcript" instruction. If the chosen model rejects audio, the UI shows
-the HTTP error. That is the honest multimodal mapping the spec asked for.
+- `GtkApplicationWindow` + header as titlebar (no breakpoint bin).
+- `gdk_toplevel_set_min_size(toplevel, 480, 240)` on map.
+- Never `size_request` the window.
+- `adw_view_stack_set_vhomogeneous(FALSE)`.
+- Scrolled pages with `propagate-natural-height=FALSE`.
+- Provider cards: **explicit `▸` / `▾` toggle button**, not GtkExpander /
+  AdwExpanderRow.
 
-## Audio pipeline
+## ffmpeg (runtime, not a link library)
 
-1. Capture thread reads 20 ms frames (320 samples @ 16 kHz).
-2. Integer RMS VAD vs a named threshold. Hangover frames absorb gaps.
-3. Flush when silence hangover fires **or** `chunk_ms` elapses with speech.
-4. `wav_from_pcm16` wraps the PCM in a 44-byte RIFF header in heap memory.
-5. Provider worker thread takes the blob; UI never blocks on curl.
+Encode tap (PCM16 LE, 16 kHz, mono) from the capture thread:
 
-## Autotools
+```
+ffmpeg -hide_banner -nostdin -loglevel error \
+  -f s16le -ar 16000 -ac 1 -i pipe:0 \
+  -codec:a libmp3lame -qscale:a 4 -y OUT.mp3
+```
 
-`configure.ac` must:
+Decode one 30 s slice for Whisper-class 25 MB / 30 s limits
+(`WAV_MAX_SAMPLES` is already 30 s at 16 kHz):
 
-- Detect OS from `/etc/os-release` (`ID`, `ID_LIKE`, `NAME`).
-- `PKG_CHECK_MODULES` for pulse, pipewire, libcurl, libcjson, gtk4, libadwaita-1.
-- `--enable-pop-os-optimizations` (also auto-on when Pop!_OS is detected):
-  `-O3 -march=native`, prefer PipeWire, require Libadwaita.
-- Allow `--without-gtk` / `--without-pulse` so `make check` of leaf modules
-  works on headless CI.
+```
+ffmpeg -hide_banner -loglevel error -ss START -t 30 -i IN.mp3 \
+  -f s16le -acodec pcm_s16le -ac 1 -ar 16000 pipe:1
+```
 
-## write-legible-c constraints that shape the design
+`libmp3lame` is in distro ffmpeg builds (Pop!_OS, Ubuntu, Fedora, Arch).
+If `ffmpeg` is missing, MP3 / queue decode disable with a status line.
+Configure probes `AC_PATH_PROG([FFMPEG],[ffmpeg])` but does not hard-fail.
 
-- One job per `.c` file, greppable module prefix, 4-space indent, C11.
-- Functions: target 15 lines, cap 40, nest depth 2, max 4 parameters.
-- Orchestrator / leaf / adapter split. `MODULE_TRY` only on non-acquiring paths.
-- No naked literals except 0 and 1. Status enum per module. Asserts on mutators.
-- GTK and Pulse callbacks have frozen signatures: deviation comment at site.
-- Repo-root `AGENTS.md` under 150 lines (section 17).
+Windows: same argv, `CreateProcess` + anonymous pipes. ffmpeg.exe on PATH.
 
-## Extra modules (justified)
+## Data layout
 
-The spec listed `audio_capture`, `provider_manager`, `ui`, `main`. The
-standard forbids mixing jobs, so these extra files exist:
+```
+Linux                          Windows
+~/.config/evedrop/config.json  %APPDATA%\evedrop\config.json
+~/.evedrop/transcripts/*.jsonl %USERPROFILE%\.evedrop\transcripts\*.jsonl
+~/.evedrop/audio/*.mp3         %USERPROFILE%\.evedrop\audio\*.mp3
+~/.evedrop/queue.json          %USERPROFILE%\.evedrop\queue.json
+```
 
-- `wav` — in-memory RIFF encoder
-- `ringbuf` — PCM ring for the capture thread
-- `base64` — OpenRouter / Anthropic JSON bodies
-- `config` — `~/.config/evedrop/config.json` (0600)
+JSONL line:
 
-## Risks and mitigations
+```json
+{"ts":"2026-08-14T01:22:03Z","provider":"openai","kind":"live","text":"…"}
+```
 
-1. **GTK/Pulse not in this sandbox** — unit-test leaf modules; Autotools
-   gates UI/audio. CI installs the real deps.
-2. **Anthropic audio support varies by model** — surface HTTP errors; do
-   not pretend a Whisper clone exists.
-3. **Monitor source names differ per card** — enumerate at runtime, prefer
-   `.monitor` / `monitor_of_sink`.
-4. **API keys on disk** — 0700 config dir, 0600 file, password entries in UI.
-5. **UI freeze** — curl only on worker threads; results marshalled with
-   `g_idle_add`.
+`kind` is `live` or `batch`. One file per session:
+`transcripts/YYYYMMDD-HHMMSS.jsonl`.
 
-## Updated plan
+## Queue
 
-See PLAN.md. Research gate is closed.
+In-process list, persisted as `queue.json`. States: `pending`, `running`,
+`done`, `failed`. Worker thread decodes 30 s slices, calls
+`prov_transcribe`, appends JSONL. UI: Run next / Retry. No wall clock.
+
+## Capture tap
+
+`audio_set_tap` copies each 20 ms frame to a callback (ffmpeg stdin).
+VAD / WAV chunking unchanged. Record-only (Queue “Capture playing audio”)
+starts capture but the UI does not submit chunks.
+
+## Risks
+
+| Risk | Mitigation |
+|------|------------|
+| COSMIC still ignores GTK min-size | GdkToplevel min 240 + no HFW window |
+| ffmpeg without lame | surface the stderr; disable encode |
+| Long talks blow Whisper limits | 30 s slices |
+| Capture thread blocks on a full pipe | 320 B/20 ms; ffmpeg reads faster than realtime |
