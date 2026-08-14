@@ -62,10 +62,12 @@ cfg_status_t cfg_init(cfg_t *cfg);
  * file is missing. Fails on a corrupt file. */
 cfg_status_t cfg_load(cfg_t *cfg);
 
-/* Writes cfg to ~/.config/evedrop/config.json (mode 0600). */
+/* Writes cfg to the user config file (mode 0600 on POSIX). */
 cfg_status_t cfg_save(const cfg_t *cfg);
 
-/* Resolves the config path into a caller buffer. */
+/* Resolves the config path into a caller buffer.
+ * Linux: $XDG_CONFIG_HOME/evedrop/config.json
+ * Windows: %APPDATA%/evedrop/config.json */
 cfg_status_t cfg_path(char *out, size_t cap);
 
 const char *cfg_provider_label(provider_id_t id);

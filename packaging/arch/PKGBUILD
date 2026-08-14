@@ -1,0 +1,32 @@
+# Maintainer: Frozen Packet <https://github.com/coldcanuk/evedrop>
+pkgname=evedrop
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="System audio transcriber with bring-your-own-key STT"
+arch=('x86_64')
+url="https://github.com/coldcanuk/evedrop"
+license=('GPL-3.0-or-later')
+depends=('pipewire' 'libpulse' 'curl' 'cjson' 'gtk4' 'libadwaita')
+makedepends=('autoconf' 'automake' 'libtool' 'pkgconf')
+source=("${pkgname}-${pkgver}.tar.xz")
+sha256sums=('SKIP')
+
+build() {
+  cd "${pkgname}-${pkgver}"
+  if [[ ! -x configure ]]; then
+    mkdir -p build-aux m4
+    autoreconf -fi
+  fi
+  ./configure --prefix=/usr
+  make
+}
+
+check() {
+  cd "${pkgname}-${pkgver}"
+  make check
+}
+
+package() {
+  cd "${pkgname}-${pkgver}"
+  make DESTDIR="${pkgdir}" install
+}

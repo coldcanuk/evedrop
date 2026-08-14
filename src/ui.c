@@ -74,7 +74,7 @@ typedef struct {
 /* Builds the window and pages. */
 static void ui_build(ui_app_t *app, GtkApplication *gapp);
 
-/* Fills the device dropdown from Pulse/PipeWire. */
+/* Fills the device dropdown from PipeWire / Pulse / WASAPI. */
 static void ui_reload_devices(ui_app_t *app);
 
 /* Appends a timestamped line to the log. */

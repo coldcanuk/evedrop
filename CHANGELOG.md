@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- PipeWire is the primary Linux capture backend; PulseAudio is the fallback.
+- WASAPI shared-mode loopback on Windows 11 (MinGW / `_WIN32`).
+- `./configure --with-target-os=linux|windows` and `--host=` cross builds.
+- Native packaging: Debian `.deb`, Fedora/RHEL `.rpm`, Arch `PKGBUILD`, NSIS.
+- GitHub Actions release workflow on `v*.*.*` tags.
+
 ## 0.1.0 — 2026-08-13
 
 - Initial public tree: Autotools build, Pulse loopback capture, VAD

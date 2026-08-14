@@ -20,13 +20,8 @@
 #define EVEDROP_FLAG_H       "-h"
 #define EVEDROP_FLAG_V       "-V"
 
-/* Prints usage to stdout. */
 static void evedrop_print_help(void);
-
-/* Lists loopback sources and exits. */
 static int evedrop_list_devices(void);
-
-/* Dispatches a leading dashed argument. */
 static int evedrop_cli(const char *flag);
 
 int main(int argc, char **argv)
@@ -43,7 +38,9 @@ static int evedrop_cli(const char *flag)
         return 0;
     }
     if (strcmp(flag, EVEDROP_FLAG_VERSION) == 0 || strcmp(flag, EVEDROP_FLAG_V) == 0) {
-        puts("evedrop " PACKAGE_VERSION);
+        printf("evedrop %s (%s)\n",
+               PACKAGE_VERSION,
+               audio_backend_label(audio_preferred_backend()));
         return 0;
     }
     if (strcmp(flag, EVEDROP_FLAG_LIST) == 0)
@@ -59,7 +56,7 @@ static void evedrop_print_help(void)
     puts("evedrop — system audio transcriber");
     puts("Usage: evedrop [option]");
     puts("  --list-devices   print loopback / monitor sources");
-    puts("  --version        print version");
+    puts("  --version        print version and audio backend");
     puts("  --help           this message");
     puts("With no options, opens the GTK configuration and live log.");
 }
@@ -78,11 +75,12 @@ static int evedrop_list_devices(void)
     audio_status_t st = audio_list_devices(ctx, &spec);
     audio_destroy(ctx);
     if (st != AUDIO_OK) {
-        fprintf(stderr, "evedrop: device listing failed\n");
+        fprintf(stderr, "evedrop: device listing failed (%s)\n",
+                audio_backend_label(audio_preferred_backend()));
         return 1;
     }
     if (count == 0) {
-        puts("No record sources found. Is PipeWire / PulseAudio running?");
+        puts("No loopback sources found. Is PipeWire, PulseAudio, or WASAPI available?");
         return 0;
     }
 
