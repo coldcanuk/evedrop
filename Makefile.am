@@ -1,7 +1,7 @@
 ACLOCAL_AMFLAGS = -I m4
 SUBDIRS = src tests
 
-dist_doc_DATA = README.md AGENTS.md CLAUDE.md RESEARCH.md CHANGELOG.md LICENSE
+dist_doc_DATA = README.md AGENTS.md RESEARCH.md CHANGELOG.md LICENSE
 desktopdir = $(datadir)/applications
 desktop_DATA = data/evedrop.desktop
 
