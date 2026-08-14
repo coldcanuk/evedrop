@@ -35,6 +35,8 @@
 *.i*86
 *.x86_64
 *.hex
+/evedrop
+/src/evedrop
 
 # Debug files
 *.dSYM/
@@ -53,3 +55,28 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# Autotools
+/autom4te.cache/
+/build-aux/
+/m4/
+/config.h
+/config.h.in
+/config.log
+/config.status
+/configure
+/libtool
+/stamp-h1
+/aclocal.m4
+Makefile
+Makefile.in
+.deps/
+.libs/
+
+# Local test binaries
+/tests/bin/
+
+# Editor
+*~
+*.swp
+.DS_Store
