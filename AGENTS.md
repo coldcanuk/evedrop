@@ -1,6 +1,43 @@
 # AGENTS.md
 
+**Prime rule: never commit to `main`.** Every change happens in a
+`git worktree` on a feature branch. Commit and push from that worktree,
+then merge into `main` through a pull request. Direct commits and
+pushes to `main` are strictly prohibited — the branch is protected.
+
 evedrop is a C11 Linux loopback transcriber. GPL-3.0.
+
+## Git workflow (mandatory)
+
+Work only in a worktree. Do not edit, commit, or push from a checkout
+whose `HEAD` is `main`.
+
+```sh
+git fetch origin
+BRANCH="gb/short-topic"
+WORKTREE="/tmp/evedrop-${BRANCH#gb/}"
+git worktree add -b "$BRANCH" "$WORKTREE" origin/main
+cd "$WORKTREE"
+# edit, test, then:
+git add -A
+git commit -m "…"
+git push -u origin "$BRANCH"
+gh pr create --base main --head "$BRANCH"
+# after the PR merges:
+cd /path/to/main-checkout
+git fetch origin && git checkout main && git pull --ff-only
+git worktree remove "$WORKTREE"
+git branch -d "$BRANCH"
+```
+
+Never:
+
+- `git commit` or `git push` while on `main`
+- `git push origin main`
+- force-push or delete `main`
+
+`main` is protected by a repository ruleset (`protect-main`): pull
+request required, no force-push, no deletion, no admin bypass.
 
 ## Build / test / lint
 
