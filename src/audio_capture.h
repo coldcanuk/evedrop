@@ -30,6 +30,13 @@ typedef enum {
     AUDIO_ERR_EMPTY   = -6
 } audio_status_t;
 
+typedef enum {
+    AUDIO_BACKEND_NONE     = 0,
+    AUDIO_BACKEND_PIPEWIRE = 1,
+    AUDIO_BACKEND_PULSE    = 2,
+    AUDIO_BACKEND_WASAPI   = 3
+} audio_backend_id_t;
+
 typedef struct {
     char name[AUDIO_NAME_MAX];
     char description[AUDIO_DESC_MAX];
@@ -49,6 +56,7 @@ typedef struct {
 } audio_start_t;
 
 typedef struct audio audio_t;
+typedef struct audio_backend audio_backend_t;
 
 /* Allocates a capture context. out takes ownership. */
 audio_status_t audio_create(audio_t **out);
@@ -70,5 +78,13 @@ audio_status_t audio_take_chunk(audio_t *ctx, wav_blob_t *out);
 
 bool audio_is_running(const audio_t *ctx);
 bool audio_is_paused(const audio_t *ctx);
+
+/* First compiled-in driver: WASAPI on Windows, PipeWire then Pulse on Linux. */
+audio_backend_id_t audio_preferred_backend(void);
+
+/* Driver currently opened on ctx, or AUDIO_BACKEND_NONE. */
+audio_backend_id_t audio_active_backend(const audio_t *ctx);
+
+const char *audio_backend_label(audio_backend_id_t id);
 
 #endif /* AUDIO_CAPTURE_H */

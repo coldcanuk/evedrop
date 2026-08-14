@@ -5,7 +5,7 @@
 then merge into `main` through a pull request. Direct commits and
 pushes to `main` are strictly prohibited — the branch is protected.
 
-evedrop is a C11 Linux loopback transcriber. GPL-3.0.
+evedrop is a C11 loopback transcriber for Linux and Windows 11. GPL-3.0.
 
 ## Git workflow (mandatory)
 
@@ -55,6 +55,12 @@ Headless leaf tests (no Autotools, no GTK):
 sh tests/run-local.sh
 ```
 
+Windows (MSYS2) or MinGW cross:
+
+```sh
+./configure --host=x86_64-w64-mingw32 --with-target-os=windows
+```
+
 ## Do not
 
 - Switch the build to CMake or Meson.
@@ -67,7 +73,8 @@ sh tests/run-local.sh
 
 | Looks wrong                         | Why it is this way                                      |
 |-------------------------------------|---------------------------------------------------------|
-| Pulse-first, PipeWire optional      | Pop!_OS exposes monitors through pipewire-pulse         |
+| PipeWire first, Pulse fallback      | Native PW on modern desktops; pipewire-pulse still works |
+| WASAPI only on Windows              | Loopback without a virtual cable                        |
 | Anthropic uses `/v1/messages`       | No dedicated STT route; multimodal audio block          |
 | Extra modules beyond the spec list  | write-legible-c: one job per file                       |
 | GTK callbacks return void           | Frozen GObject signatures; deviation comment at site    |
@@ -84,5 +91,6 @@ mod_status_t mod_public(mod_t *ctx, out_t *out, in_t in)
 ```
 
 `MOD_TRY` only in functions that acquire nothing. Parameter order:
-context, outputs, inputs. Prefix every symbol `audio_`, `prov_`,
-`cfg_`, `wav_`, `rb_`, `b64_`, `ui_`.
+context, outputs, inputs. Prefix every symbol `audio_`, `audio_pw_`,
+`audio_pa_`, `audio_wasapi_`, `prov_`, `cfg_`, `wav_`, `rb_`, `b64_`,
+`ui_`.

@@ -1,0 +1,7 @@
+evedrop (0.1.0) unstable; urgency=medium
+
+  * Initial packaged release.
+  * PipeWire primary capture with PulseAudio fallback.
+  * GTK4 / Libadwaita UI and bring-your-own-key STT providers.
+
+ -- Frozen Packet <noreply@users.noreply.github.com>  Thu, 13 Aug 2026 20:00:00 -0400

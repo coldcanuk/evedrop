@@ -1,5 +1,7 @@
+#if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #define _DEFAULT_SOURCE
+#endif
 
 /* audio_capture.c: owns loopback capture, VAD chunking, and device listing. */
 
@@ -15,24 +17,20 @@
 #include <string.h>
 #include <time.h>
 
-#ifdef HAVE_PULSE
-#include <pulse/error.h>
-#include <pulse/pulseaudio.h>
-#include <pulse/simple.h>
+#if defined(_WIN32)
+#include <windows.h>
 #endif
 
+#include "audio_backend.h"
 #include "audio_capture.h"
 #include "ringbuf.h"
 
 enum {
-    AUDIO_RMS_SHIFT     = 15,
-    AUDIO_SLEEP_NS      = 20000000,
-    AUDIO_RING_MIN      = AUDIO_RATE_HZ * AUDIO_RING_SECONDS,
-    AUDIO_PA_UNLIMITED  = 0xFFFFFFFFu
+    AUDIO_RMS_SHIFT = 15,
+    AUDIO_SLEEP_NS  = 20000000,
+    AUDIO_RING_MIN  = AUDIO_RATE_HZ * AUDIO_RING_SECONDS,
+    AUDIO_SLEEP_MS  = 20
 };
-
-#define AUDIO_APP_NAME "evedrop"
-#define AUDIO_STREAM_NAME "loopback"
 
 #define AUDIO_TRY(expr)                         \
     do {                                        \
@@ -42,100 +40,46 @@ enum {
     } while (0)
 
 struct audio {
-    pthread_mutex_t lock;
-    pthread_t       thread;
-    bool            thread_live;
-    bool            running;
-    bool            paused;
-    bool            stop_req;
-    uint32_t        chunk_ms;
-    uint32_t        vad_rms;
-    uint32_t        speech_frames;
-    uint32_t        silence_frames;
-    rb_t            ring;
-    wav_blob_t      ready[AUDIO_READY_CAP];
-    size_t          ready_r;
-    size_t          ready_n;
-    char            device[AUDIO_NAME_MAX];
-#ifdef HAVE_PULSE
-    pa_simple      *pulse;
-#endif
+    pthread_mutex_t   lock;
+    pthread_t         thread;
+    bool              thread_live;
+    bool              running;
+    bool              paused;
+    bool              stop_req;
+    uint32_t          chunk_ms;
+    uint32_t          vad_rms;
+    uint32_t          speech_frames;
+    uint32_t          silence_frames;
+    rb_t              ring;
+    wav_blob_t        ready[AUDIO_READY_CAP];
+    size_t            ready_r;
+    size_t            ready_n;
+    char              device[AUDIO_NAME_MAX];
+    audio_backend_t  *be;
 };
 
-#ifdef HAVE_PULSE
-typedef struct {
-    audio_device_t *out;
-    size_t          cap;
-    size_t          count;
-} audio_pulse_accum_t;
-#endif
+static const char *const AUDIO_BACKEND_NAMES[] = {
+    [AUDIO_BACKEND_NONE]     = "none",
+    [AUDIO_BACKEND_PIPEWIRE] = "pipewire",
+    [AUDIO_BACKEND_PULSE]    = "pulse",
+    [AUDIO_BACKEND_WASAPI]   = "wasapi"
+};
 
-/* Rejects a NULL context pointer. */
 static audio_status_t audio_validate_ctx(const audio_t *ctx);
-
-/* Rejects a NULL start spec. */
 static audio_status_t audio_validate_start(const audio_start_t *spec);
-
-/* Zeroes the ready queue under no lock. Caller holds no live blobs. */
 static void audio_ready_clear(audio_t *ctx);
-
-/* Pushes a finished WAV, dropping the oldest if the queue is full. */
 static void audio_ready_push(audio_t *ctx, wav_blob_t *blob);
-
-/* Capture thread body. Intentionally loops until stop_req. */
 static void *audio_thread_main(void *arg);
-
-/* Reads one frame and runs VAD. */
 static audio_status_t audio_step(audio_t *ctx);
-
-/* Integer RMS of a frame. */
 static uint32_t audio_frame_rms(const int16_t *frame, size_t count);
-
-/* True when hangover silence or the chunk timer fires on speech. */
 static bool audio_should_flush(const audio_t *ctx);
-
-/* Encodes the ring contents and queues a WAV. */
 static audio_status_t audio_flush_chunk(audio_t *ctx);
-
-/* Opens the compiled-in backend. */
 static audio_status_t audio_backend_open(audio_t *ctx, const char *device);
-
-/* Closes the compiled-in backend. */
+static audio_status_t audio_backend_open_linux(audio_t *ctx, const char *device);
 static void audio_backend_close(audio_t *ctx);
-
-/* Reads exactly one frame from the backend. */
 static audio_status_t audio_backend_read(audio_t *ctx, int16_t *frame);
-
-#ifdef HAVE_PULSE
-/* Pulse adapter: open a record stream on device or the default source. */
-static audio_status_t audio_pulse_open(audio_t *ctx, const char *device);
-
-/* Pulse adapter: close the simple stream. */
-static void audio_pulse_close(audio_t *ctx);
-
-/* Pulse adapter: blocking read of one frame. */
-static audio_status_t audio_pulse_read(audio_t *ctx, int16_t *frame);
-
-/* Pulse adapter: enumerate sources into spec. */
-static audio_status_t audio_pulse_list(const audio_list_t *spec);
-
-/* Connects a temporary Pulse context for listing. */
-static audio_status_t audio_pulse_attach(pa_mainloop **out_ml, pa_context **out_ctx);
-
-/* Drains source info into acc then tears the context down. */
-static audio_status_t audio_pulse_collect(pa_mainloop *ml,
-                                          pa_context *pctx,
-                                          audio_pulse_accum_t *acc);
-
-/* Pulse source-info callback. Frozen Pulse signature. */
-static void audio_pulse_source_cb(pa_context *c,
-                                  const pa_source_info *info,
-                                  int eol,
-                                  void *userdata);
-
-/* Drive a Pulse mainloop until the context is ready or failed. */
-static audio_status_t audio_pulse_wait_ready(pa_mainloop *ml, pa_context *pctx);
-#endif
+static audio_status_t audio_backend_list(const audio_list_t *spec);
+static void audio_sleep_idle(void);
 
 audio_status_t audio_create(audio_t **out)
 {
@@ -175,13 +119,7 @@ audio_status_t audio_list_devices(audio_t *ctx, const audio_list_t *spec)
         return AUDIO_ERR_ARG;
     if (spec->cap == 0)
         return AUDIO_ERR_ARG;
-
-#ifdef HAVE_PULSE
-    return audio_pulse_list(spec);
-#else
-    *spec->out_count = 0;
-    return AUDIO_OK;
-#endif
+    return audio_backend_list(spec);
 }
 
 audio_status_t audio_start(audio_t *ctx, const audio_start_t *spec)
@@ -283,6 +221,33 @@ bool audio_is_paused(const audio_t *ctx)
     return ctx->paused;
 }
 
+audio_backend_id_t audio_preferred_backend(void)
+{
+#if defined(_WIN32) || defined(__MINGW32__)
+    return AUDIO_BACKEND_WASAPI;
+#elif defined(HAVE_PIPEWIRE)
+    return AUDIO_BACKEND_PIPEWIRE;
+#elif defined(HAVE_PULSE)
+    return AUDIO_BACKEND_PULSE;
+#else
+    return AUDIO_BACKEND_NONE;
+#endif
+}
+
+audio_backend_id_t audio_active_backend(const audio_t *ctx)
+{
+    if (ctx == NULL || ctx->be == NULL)
+        return AUDIO_BACKEND_NONE;
+    return ctx->be->id;
+}
+
+const char *audio_backend_label(audio_backend_id_t id)
+{
+    if ((unsigned)id > (unsigned)AUDIO_BACKEND_WASAPI)
+        return AUDIO_BACKEND_NAMES[AUDIO_BACKEND_NONE];
+    return AUDIO_BACKEND_NAMES[id];
+}
+
 static audio_status_t audio_validate_ctx(const audio_t *ctx)
 {
     if (ctx == NULL)
@@ -332,7 +297,6 @@ static void *audio_thread_main(void *arg)
 {
     audio_t *ctx = arg;
 
-    /* Intentionally nonterminating while stop_req is false: capture pump. */
     for (;;) {
         pthread_mutex_lock(&ctx->lock);
         bool stop = ctx->stop_req;
@@ -341,8 +305,7 @@ static void *audio_thread_main(void *arg)
         if (stop)
             break;
         if (paused) {
-            struct timespec ts = {.tv_sec = 0, .tv_nsec = AUDIO_SLEEP_NS};
-            nanosleep(&ts, NULL);
+            audio_sleep_idle();
             continue;
         }
         if (audio_step(ctx) != AUDIO_OK)
@@ -438,8 +401,21 @@ static audio_status_t audio_flush_chunk(audio_t *ctx)
 
 static audio_status_t audio_backend_open(audio_t *ctx, const char *device)
 {
+#if defined(_WIN32) || defined(__MINGW32__)
+    return audio_wasapi_open(&ctx->be, device);
+#else
+    return audio_backend_open_linux(ctx, device);
+#endif
+}
+
+static audio_status_t audio_backend_open_linux(audio_t *ctx, const char *device)
+{
+#ifdef HAVE_PIPEWIRE
+    if (audio_pw_open(&ctx->be, device) == AUDIO_OK)
+        return AUDIO_OK;
+#endif
 #ifdef HAVE_PULSE
-    return audio_pulse_open(ctx, device);
+    return audio_pa_open(&ctx->be, device);
 #else
     (void)ctx;
     (void)device;
@@ -449,199 +425,45 @@ static audio_status_t audio_backend_open(audio_t *ctx, const char *device)
 
 static void audio_backend_close(audio_t *ctx)
 {
-#ifdef HAVE_PULSE
-    audio_pulse_close(ctx);
-#else
-    (void)ctx;
-#endif
+    if (ctx->be == NULL)
+        return;
+    if (ctx->be->close_fn != NULL)
+        ctx->be->close_fn(ctx->be);
+    ctx->be = NULL;
 }
 
 static audio_status_t audio_backend_read(audio_t *ctx, int16_t *frame)
 {
-#ifdef HAVE_PULSE
-    return audio_pulse_read(ctx, frame);
+    if (ctx->be == NULL || ctx->be->read_fn == NULL)
+        return AUDIO_ERR_BACKEND;
+    return ctx->be->read_fn(ctx->be, frame);
+}
+
+static audio_status_t audio_backend_list(const audio_list_t *spec)
+{
+#if defined(_WIN32) || defined(__MINGW32__)
+    return audio_wasapi_list(spec);
 #else
-    (void)ctx;
-    (void)frame;
-    return AUDIO_ERR_BACKEND;
+#ifdef HAVE_PIPEWIRE
+    audio_status_t st = audio_pw_list(spec);
+    if (st == AUDIO_OK && spec->out_count != NULL && *spec->out_count > 0)
+        return st;
+#endif
+#ifdef HAVE_PULSE
+    return audio_pa_list(spec);
+#else
+    *spec->out_count = 0;
+    return AUDIO_OK;
+#endif
 #endif
 }
 
-#ifdef HAVE_PULSE
-
-static audio_status_t audio_pulse_open(audio_t *ctx, const char *device)
+static void audio_sleep_idle(void)
 {
-    assert(ctx != NULL);
-
-    pa_sample_spec ss = {
-        .format = PA_SAMPLE_S16LE,
-        .rate = AUDIO_RATE_HZ,
-        .channels = AUDIO_CHANNELS
-    };
-    pa_buffer_attr attr = {
-        .maxlength = AUDIO_PA_UNLIMITED,
-        .tlength = AUDIO_PA_UNLIMITED,
-        .prebuf = AUDIO_PA_UNLIMITED,
-        .minreq = AUDIO_PA_UNLIMITED,
-        .fragsize = (uint32_t)(AUDIO_FRAME_SAMPLES * sizeof(int16_t))
-    };
-
-    const char *name = device;
-    if (name != NULL && name[0] == '\0')
-        name = NULL;
-
-    int err = 0;
-    pa_simple *s = pa_simple_new(NULL,
-                                 AUDIO_APP_NAME,
-                                 PA_STREAM_RECORD,
-                                 name,
-                                 AUDIO_STREAM_NAME,
-                                 &ss,
-                                 NULL,
-                                 &attr,
-                                 &err);
-    if (s == NULL)
-        return AUDIO_ERR_BACKEND;
-    ctx->pulse = s;
-    return AUDIO_OK;
+#if defined(_WIN32)
+    Sleep((DWORD)AUDIO_SLEEP_MS);
+#else
+    struct timespec ts = {.tv_sec = 0, .tv_nsec = AUDIO_SLEEP_NS};
+    nanosleep(&ts, NULL);
+#endif
 }
-
-static void audio_pulse_close(audio_t *ctx)
-{
-    assert(ctx != NULL);
-    if (ctx->pulse == NULL)
-        return;
-    pa_simple_free(ctx->pulse);
-    ctx->pulse = NULL;
-}
-
-static audio_status_t audio_pulse_read(audio_t *ctx, int16_t *frame)
-{
-    assert(ctx != NULL);
-    assert(frame != NULL);
-    if (ctx->pulse == NULL)
-        return AUDIO_ERR_BACKEND;
-
-    int err = 0;
-    int rc = pa_simple_read(ctx->pulse,
-                            frame,
-                            AUDIO_FRAME_SAMPLES * sizeof(int16_t),
-                            &err);
-    if (rc < 0)
-        return AUDIO_ERR_IO;
-    return AUDIO_OK;
-}
-
-static audio_status_t audio_pulse_list(const audio_list_t *spec)
-{
-    assert(spec != NULL);
-
-    pa_mainloop *ml = NULL;
-    pa_context *pctx = NULL;
-    audio_status_t st = audio_pulse_attach(&ml, &pctx);
-    if (st != AUDIO_OK)
-        return st;
-
-    audio_pulse_accum_t acc = {
-        .out = spec->out,
-        .cap = spec->cap,
-        .count = 0
-    };
-    st = audio_pulse_collect(ml, pctx, &acc);
-    pa_context_disconnect(pctx);
-    pa_context_unref(pctx);
-    pa_mainloop_free(ml);
-    *spec->out_count = acc.count;
-    return st;
-}
-
-static audio_status_t audio_pulse_attach(pa_mainloop **out_ml, pa_context **out_ctx)
-{
-    assert(out_ml != NULL);
-    assert(out_ctx != NULL);
-
-    pa_mainloop *ml = pa_mainloop_new();
-    if (ml == NULL)
-        return AUDIO_ERR_ALLOC;
-
-    pa_context *pctx = pa_context_new(pa_mainloop_get_api(ml), AUDIO_APP_NAME);
-    if (pctx == NULL) {
-        pa_mainloop_free(ml);
-        return AUDIO_ERR_ALLOC;
-    }
-    if (pa_context_connect(pctx, NULL, PA_CONTEXT_NOFLAGS, NULL) < 0) {
-        pa_context_unref(pctx);
-        pa_mainloop_free(ml);
-        return AUDIO_ERR_BACKEND;
-    }
-
-    audio_status_t st = audio_pulse_wait_ready(ml, pctx);
-    if (st != AUDIO_OK) {
-        pa_context_disconnect(pctx);
-        pa_context_unref(pctx);
-        pa_mainloop_free(ml);
-        return st;
-    }
-    *out_ml = ml;
-    *out_ctx = pctx;
-    return AUDIO_OK;
-}
-
-static audio_status_t audio_pulse_collect(pa_mainloop *ml,
-                                          pa_context *pctx,
-                                          audio_pulse_accum_t *acc)
-{
-    assert(ml != NULL);
-    assert(pctx != NULL);
-    assert(acc != NULL);
-
-    pa_operation *op = pa_context_get_source_info_list(pctx,
-                                                       audio_pulse_source_cb,
-                                                       acc);
-    if (op == NULL)
-        return AUDIO_ERR_BACKEND;
-
-    /* Bounded: Pulse finishes the list operation or the context dies. */
-    while (pa_operation_get_state(op) == PA_OPERATION_RUNNING) {
-        if (pa_mainloop_iterate(ml, 1, NULL) < 0)
-            break;
-    }
-    pa_operation_unref(op);
-    return AUDIO_OK;
-}
-
-/* Deviation: PulseAudio callback signature is frozen; cannot return status. */
-static void audio_pulse_source_cb(pa_context *c,
-                                  const pa_source_info *info,
-                                  int eol,
-                                  void *userdata)
-{
-    (void)c;
-    audio_pulse_accum_t *acc = userdata;
-    if (eol || info == NULL || acc->count >= acc->cap)
-        return;
-
-    audio_device_t *row = &acc->out[acc->count];
-    memset(row, 0, sizeof(*row));
-    strncpy(row->name, info->name, sizeof(row->name) - 1);
-    if (info->description != NULL)
-        strncpy(row->description, info->description, sizeof(row->description) - 1);
-    row->is_monitor = (info->monitor_of_sink != PA_INVALID_INDEX);
-    acc->count++;
-}
-
-static audio_status_t audio_pulse_wait_ready(pa_mainloop *ml, pa_context *pctx)
-{
-    /* Bounded: Pulse reaches READY or FAILED. */
-    for (;;) {
-        pa_context_state_t state = pa_context_get_state(pctx);
-        if (state == PA_CONTEXT_READY)
-            return AUDIO_OK;
-        if (!PA_CONTEXT_IS_GOOD(state))
-            return AUDIO_ERR_BACKEND;
-        if (pa_mainloop_iterate(ml, 1, NULL) < 0)
-            return AUDIO_ERR_BACKEND;
-    }
-}
-
-#endif /* HAVE_PULSE */

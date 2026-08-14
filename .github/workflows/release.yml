@@ -1,0 +1,176 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build-linux-deb:
+    name: build-linux-deb
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Debian build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            autoconf automake libtool pkg-config debhelper dpkg-dev \
+            libpulse-dev libpipewire-0.3-dev libcurl4-openssl-dev \
+            libcjson-dev libgtk-4-dev libadwaita-1-dev
+      - name: Build .deb
+        run: |
+          cp -a packaging/debian debian
+          chmod +x debian/rules
+          mkdir -p build-aux m4
+          dpkg-buildpackage -us -uc -b
+          mkdir -p dist
+          cp ../evedrop_*.deb dist/evedrop_amd64.deb
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-deb
+          path: dist/evedrop_amd64.deb
+
+  build-linux-rpm:
+    name: build-linux-rpm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build .rpm inside Fedora
+        run: |
+          docker run --rm -v "$PWD":/src -w /src fedora:latest bash -lc '
+            set -eux
+            dnf install -y \
+              rpm-build rpmdevtools gcc make autoconf automake libtool \
+              pkgconf-pkg-config \
+              pipewire-devel pulseaudio-libs-devel libcurl-devel \
+              cjson-devel gtk4-devel libadwaita-devel git
+            mkdir -p build-aux m4
+            autoreconf -fi
+            ./configure
+            make dist
+            rpmdev-setuptree
+            cp evedrop-*.tar.xz /root/rpmbuild/SOURCES/
+            rpmbuild -ba packaging/rpm/evedrop.spec
+            mkdir -p dist
+            find /root/rpmbuild/RPMS -name "*.rpm" -not -name "*.src.rpm" \
+              | head -1 | xargs -I{} cp {} dist/evedrop-x86_64.rpm
+            ls -la dist
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-rpm
+          path: dist/evedrop-x86_64.rpm
+
+  build-arch:
+    name: build-arch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Arch package inside archlinux
+        run: |
+          docker run --rm -v "$PWD":/src -w /src archlinux:latest bash -lc '
+            set -eux
+            pacman -Syu --noconfirm
+            pacman -S --noconfirm --needed \
+              base-devel git autoconf automake libtool pkgconf \
+              pipewire libpulse curl cjson gtk4 libadwaita
+            mkdir -p build-aux m4
+            autoreconf -fi
+            ./configure
+            make dist
+            useradd -m builder
+            install -d /home/builder/pkg
+            cp packaging/arch/PKGBUILD /home/builder/pkg/
+            cp evedrop-*.tar.xz /home/builder/pkg/
+            chown -R builder:builder /home/builder/pkg
+            su builder -c "cd /home/builder/pkg && makepkg -f --noconfirm"
+            mkdir -p dist
+            cp /home/builder/pkg/evedrop-*.pkg.tar.zst \
+              dist/evedrop-x86_64.pkg.tar.zst
+            ls -la dist
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-arch
+          path: dist/evedrop-x86_64.pkg.tar.zst
+
+  build-windows:
+    name: build-windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-pkg-config
+            mingw-w64-x86_64-curl
+            mingw-w64-x86_64-cjson
+            mingw-w64-x86_64-gtk4
+            mingw-w64-x86_64-libadwaita
+            mingw-w64-x86_64-nsis
+            mingw-w64-x86_64-autotools
+            make
+            zip
+      - name: Configure, build, package
+        run: |
+          mkdir -p build-aux m4
+          autoreconf -fi
+          ./configure --with-target-os=windows
+          make -j"$(nproc)"
+          mkdir -p dist-win
+          cp src/evedrop.exe dist-win/
+          sh packaging/win32/collect-dlls.sh src/evedrop.exe dist-win
+          (cd dist-win && zip -r ../evedrop-win64.zip .)
+          makensis \
+            -DEVEDROP_BIN="$PWD/src/evedrop.exe" \
+            -DEVEDROP_DIST="$PWD/dist-win" \
+            -DEVEDROP_OUT="$PWD/evedrop-setup.exe" \
+            packaging/win32/evedrop.nsi
+          ls -la evedrop-win64.zip evedrop-setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            evedrop-win64.zip
+            evedrop-setup.exe
+
+  release:
+    name: release
+    needs:
+      - build-linux-deb
+      - build-linux-rpm
+      - build-arch
+      - build-windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: List release assets
+        run: find artifacts -type f -print
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/evedrop_amd64.deb
+            artifacts/evedrop-x86_64.rpm
+            artifacts/evedrop-x86_64.pkg.tar.zst
+            artifacts/evedrop-win64.zip
+            artifacts/evedrop-setup.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

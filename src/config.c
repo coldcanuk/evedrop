@@ -1,16 +1,26 @@
+#if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #define _DEFAULT_SOURCE
+#endif
 
-/* config.c: owns ~/.config/evedrop/config.json load and save. */
+/* config.c: owns ~/.config/evedrop/config.json (or %APPDATA%\evedrop). */
 
 #include <assert.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+
+#if defined(_WIN32) && !defined(__CYGWIN__)
+#include <direct.h>
+#include <io.h>
+#define evedrop_mkdir(path) _mkdir(path)
+#else
+#include <fcntl.h>
 #include <unistd.h>
+#define evedrop_mkdir(path) mkdir((path), CFG_DIR_MODE)
+#endif
 
 #include "cJSON.h"
 #include "config.h"
@@ -57,61 +67,26 @@ static const char *const CFG_LABELS[PROVIDER_COUNT] = {
     [PROVIDER_CUSTOM]     = "custom"
 };
 
-/* Rejects a NULL cfg. Fails with CFG_ERR_ARG. */
 static cfg_status_t cfg_validate(const cfg_t *cfg);
-
-/* Writes compiled-in provider rows into cfg. */
 static void cfg_set_defaults(cfg_t *cfg);
-
-/* Copies src into dst, always NUL-terminated. */
 static void cfg_copy_str(char *dst, size_t cap, const char *src);
-
-/* Fills one provider row. */
 static void cfg_fill_provider(cfg_provider_t *row,
                               const char *name,
                               const char *model,
                               const char *url);
-
-/* Resolves $XDG_CONFIG_HOME or $HOME/.config into out. */
 static cfg_status_t cfg_xdg_home(char *out, size_t cap);
-
-/* Creates the config directory with mode 0700. */
 static cfg_status_t cfg_ensure_dir(const char *dir);
-
-/* Reads the whole file into a malloc'd NUL-terminated buffer. */
 static cfg_status_t cfg_read_file(char **out_text, const char *path);
-
-/* Opens path and reports its size. On failure the FILE is closed. */
 static cfg_status_t cfg_open_size(FILE **out_fp, long *out_sz, const char *path);
-
-/* Reads sz bytes from an already-sized stream. */
 static cfg_status_t cfg_slurp_fp(char **out_text, FILE *fp, long sz);
-
-/* Writes text with mode 0600, replacing any existing file. */
 static cfg_status_t cfg_write_file(const char *path, const char *text);
-
-/* Parses a document into cfg. Fails with CFG_ERR_PARSE. */
 static cfg_status_t cfg_parse_json(cfg_t *cfg, const char *text);
-
-/* Applies known keys from the root object. */
 static void cfg_apply_root(cfg_t *cfg, const cJSON *root);
-
-/* Applies one provider object if present. */
 static void cfg_apply_provider(cfg_provider_t *row, const cJSON *obj);
-
-/* Builds the JSON document. Caller frees the string. */
 static cfg_status_t cfg_build_json(char **out_text, const cfg_t *cfg);
-
-/* Looks up a provider id from its label. */
 static provider_id_t cfg_id_from_label(const char *label);
-
-/* Clamps chunk_ms into the legal window. */
 static uint32_t cfg_clamp_chunk(uint32_t value);
-
-/* Clamps vad_rms into the legal window. */
 static uint32_t cfg_clamp_vad(uint32_t value);
-
-/* Copies a JSON string field when it exists. */
 static void cfg_copy_json_str(char *dst, size_t cap, const cJSON *obj, const char *key);
 
 cfg_status_t cfg_init(cfg_t *cfg)
@@ -246,6 +221,13 @@ static void cfg_fill_provider(cfg_provider_t *row,
 
 static cfg_status_t cfg_xdg_home(char *out, size_t cap)
 {
+#if defined(_WIN32) && !defined(__CYGWIN__)
+    const char *appdata = getenv("APPDATA");
+    if (appdata != NULL && appdata[0] != '\0') {
+        cfg_copy_str(out, cap, appdata);
+        return CFG_OK;
+    }
+#endif
     const char *xdg = getenv("XDG_CONFIG_HOME");
     if (xdg != NULL && xdg[0] != '\0') {
         cfg_copy_str(out, cap, xdg);
@@ -264,7 +246,7 @@ static cfg_status_t cfg_xdg_home(char *out, size_t cap)
 static cfg_status_t cfg_ensure_dir(const char *dir)
 {
     assert(dir != NULL);
-    if (mkdir(dir, CFG_DIR_MODE) == 0)
+    if (evedrop_mkdir(dir) == 0)
         return CFG_OK;
     if (errno == EEXIST)
         return CFG_OK;
@@ -338,6 +320,17 @@ static cfg_status_t cfg_write_file(const char *path, const char *text)
     assert(path != NULL);
     assert(text != NULL);
 
+#if defined(_WIN32) && !defined(__CYGWIN__)
+    FILE *fp = fopen(path, "wb");
+    if (fp == NULL)
+        return CFG_ERR_IO;
+    size_t len = strlen(text);
+    size_t n = fwrite(text, 1, len, fp);
+    int err = fclose(fp);
+    if (n != len || err != 0)
+        return CFG_ERR_IO;
+    return CFG_OK;
+#else
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, CFG_FILE_MODE);
     if (fd < 0)
         return CFG_ERR_IO;
@@ -350,6 +343,7 @@ static cfg_status_t cfg_write_file(const char *path, const char *text)
         return CFG_ERR_IO;
     }
     return CFG_OK;
+#endif
 }
 
 static cfg_status_t cfg_parse_json(cfg_t *cfg, const char *text)

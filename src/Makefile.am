@@ -4,6 +4,10 @@ evedrop_SOURCES = \
 	main.c \
 	ui.c \
 	audio_capture.c \
+	audio_convert.c \
+	audio_pipewire.c \
+	audio_pulse.c \
+	audio_wasapi.c \
 	provider_manager.c \
 	config.c \
 	wav.c \
@@ -28,7 +32,8 @@ evedrop_LDADD = \
 	$(CURL_LIBS) \
 	$(CJSON_LIBS) \
 	$(GTK_LIBS) \
-	$(ADWAITA_LIBS)
+	$(ADWAITA_LIBS) \
+	$(EVEDROP_WIN32_LIBS)
 
 if !HAVE_SYSTEM_CJSON
 evedrop_SOURCES += $(top_srcdir)/third_party/cJSON/cJSON.c

@@ -1,50 +1,49 @@
-# Prerequisites
+# --- Compiler / linker ---
 *.d
-
-# Object files
 *.o
 *.ko
 *.obj
 *.elf
-
-# Linker output
 *.ilk
 *.map
 *.exp
-
-# Precompiled Headers
 *.gch
 *.pch
-
-# Libraries
 *.lib
 *.a
 *.la
 *.lo
-
-# Shared objects (inc. Windows DLLs)
 *.dll
 *.so
 *.so.*
 *.dylib
-
-# Executables
 *.exe
 *.out
 *.app
 *.i*86
 *.x86_64
 *.hex
+*.res
+*.rc.res
+
+# Built binary (in-tree)
 /evedrop
 /src/evedrop
+/src/evedrop.exe
 
-# Debug files
+# Debug / coverage
 *.dSYM/
 *.su
 *.idb
 *.pdb
+*.dwo
+*.gcda
+*.gcno
+*.gcov
+*.profraw
+*.profdata
 
-# Kernel Module Compile Results
+# Kernel leftovers (generic C gitignore)
 *.mod*
 *.cmd
 .tmp_versions/
@@ -53,10 +52,7 @@ Module.symvers
 Mkfile.old
 dkms.conf
 
-# debug information files
-*.dwo
-
-# Autotools
+# --- Autotools (generated; keep *.am / configure.ac) ---
 /autom4te.cache/
 /build-aux/
 /m4/
@@ -64,19 +60,88 @@ dkms.conf
 /config.h.in
 /config.log
 /config.status
+/config.cache
 /configure
 /libtool
 /stamp-h1
 /aclocal.m4
+/evedrop-autoconf.h
+/evedrop-autoconf.h.in
 Makefile
 Makefile.in
 .deps/
 .libs/
+test-driver
+test-suite.log
+*.log
+*.trs
 
-# Local test binaries
+# Dist tarballs
+/evedrop-*.tar.xz
+/evedrop-*.tar.gz
+/evedrop-*.zip
+
+# --- Tests ---
 /tests/bin/
+/tests/*.log
+/tests/*.trs
 
-# Editor
+# --- Native packages (outputs only; keep packaging/** recipes) ---
+*.deb
+*.ddeb
+*.udeb
+*.rpm
+*.pkg.tar.zst
+*.pkg.tar.xz
+*.pkg.tar.gz
+*.msi
+*.msix
+*.AppImage
+/debian/
+/obj-*/
+packaging/arch/pkg/
+packaging/arch/src/
+packaging/arch/*.tar.*
+packaging/win32/evedrop-setup.exe
+packaging/win32/*.dll
+/dist/
+/out/
+/nsis-build/
+
+# --- Editors / IDEs / OS ---
 *~
 *.swp
+*.swo
+*.orig
+*.rej
 .DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.code-workspace
+.vs/
+*.VC.db
+*.VC.opendb
+x64/
+Win32/
+[Dd]ebug/
+[Rr]elease/
+
+# Language servers
+compile_commands.json
+.cache/
+.ccls-cache/
+.clangd/
+.gdb_history
+tags
+TAGS
+cscope.out
+GPATH
+GRTAGS
+GTAGS
+
+# Cores
+core
+core.*
+vgcore.*
