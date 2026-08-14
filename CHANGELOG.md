@@ -7,7 +7,7 @@
 - `./configure --with-target-os=linux|windows` and `--host=` cross builds.
 - Native packaging: Debian `.deb`, Fedora/RHEL `.rpm`, Arch `PKGBUILD`, NSIS.
 - Pulse fallback opens the default sink monitor, not the microphone.
-- GitHub Actions release workflow on `v*.*.*` tags.
+- Window height can be resized; provider cards expand and collapse.
 
 ## 0.1.0 — 2026-08-13
 
