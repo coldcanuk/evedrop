@@ -1,3 +1,7 @@
+#if !defined(_WIN32)
+#define _GNU_SOURCE
+#endif
+
 #ifdef HAVE_CONFIG_H
 #include "evedrop-autoconf.h"
 #endif
