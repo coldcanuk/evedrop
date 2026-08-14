@@ -37,6 +37,9 @@ void sess_close(session_t *s);
 /* Writes UTC "YYYY-MM-DDTHH:MM:SSZ" into out. */
 sess_status_t sess_now_ts(char *out, size_t cap);
 
+/* Writes "YYYYMMDD-HHMMSS" (safe for file names). */
+sess_status_t sess_file_stamp(char *out, size_t cap);
+
 /* ~/.evedrop/transcripts/<stamp>.jsonl and ensures the folder. */
 sess_status_t sess_new_path(char *out, size_t cap);
 

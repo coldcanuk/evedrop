@@ -4,7 +4,19 @@ Date: 2026-08-14
 Repo: https://github.com/coldcanuk/evedrop
 Style: write-legible-c C11
 
-## Locked product decisions (2026-08-13)
+## Locked product decisions (2026-08-13 / 2026-08-14)
+
+| # | Decision |
+|---|----------|
+| 1B | Linux config `~/.config/evedrop/`; Linux data `~/.evedrop/`. Windows config `%APPDATA%\evedrop\`; Windows data `%USERPROFILE%\.evedrop\`. |
+| 2 | “Extract audio” = capture **whatever is playing** (loopback), encode **MP3 with ffmpeg**. ffmpeg is **required to run**. |
+| 3A | In-app **queue**: add / run now / run next / retry. No cron. |
+| 4B | Live and batch transcripts are **JSONL**. |
+| 5B | Live MP3 is an **optional checkbox, default off**. |
+| 6 | User rebuilt `main`; expand/resize still required (▸/▾ + GdkToplevel). |
+| New | Multiple custom providers (up to 8). |
+| New | **Load models** via `GET {base}/models` after a key is set. |
+| New | Keys in OS keychain (libsecret / Windows Credential Manager); never in `config.json`. |
 
 | # | Decision |
 |---|----------|

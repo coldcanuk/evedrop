@@ -24,6 +24,7 @@
 
 #include "cJSON.h"
 #include "config.h"
+#include "keychain.h"
 
 enum {
     CFG_DIR_MODE      = 0700,
@@ -48,6 +49,7 @@ enum {
 #define CFG_KEY_CHUNK        "chunk_ms"
 #define CFG_KEY_VAD          "vad_rms"
 #define CFG_KEY_SAVE_MP3     "save_mp3"
+#define CFG_KEY_CUSTOM_N     "custom_count"
 #define CFG_KEY_PROVIDERS    "providers"
 #define CFG_KEY_API_KEY      "api_key"
 #define CFG_KEY_MODEL        "model"
@@ -62,11 +64,18 @@ enum {
 #define CFG_DEF_OR_MODEL     "openai/whisper-1"
 
 static const char *const CFG_LABELS[PROVIDER_COUNT] = {
-    [PROVIDER_OPENAI]     = "openai",
-    [PROVIDER_ANTHROPIC]  = "anthropic",
-    [PROVIDER_XAI]        = "xai",
-    [PROVIDER_OPENROUTER] = "openrouter",
-    [PROVIDER_CUSTOM]     = "custom"
+    [PROVIDER_OPENAI]      = "openai",
+    [PROVIDER_ANTHROPIC]   = "anthropic",
+    [PROVIDER_XAI]         = "xai",
+    [PROVIDER_OPENROUTER]  = "openrouter",
+    [PROVIDER_CUSTOM_BASE + 0] = "custom-1",
+    [PROVIDER_CUSTOM_BASE + 1] = "custom-2",
+    [PROVIDER_CUSTOM_BASE + 2] = "custom-3",
+    [PROVIDER_CUSTOM_BASE + 3] = "custom-4",
+    [PROVIDER_CUSTOM_BASE + 4] = "custom-5",
+    [PROVIDER_CUSTOM_BASE + 5] = "custom-6",
+    [PROVIDER_CUSTOM_BASE + 6] = "custom-7",
+    [PROVIDER_CUSTOM_BASE + 7] = "custom-8"
 };
 
 static cfg_status_t cfg_validate(const cfg_t *cfg);
@@ -91,6 +100,8 @@ static provider_id_t cfg_id_from_label(const char *label);
 static uint32_t cfg_clamp_chunk(uint32_t value);
 static uint32_t cfg_clamp_vad(uint32_t value);
 static void cfg_copy_json_str(char *dst, size_t cap, const cJSON *obj, const char *key);
+static void cfg_load_secrets(cfg_t *cfg);
+static void cfg_save_secrets(const cfg_t *cfg);
 
 cfg_status_t cfg_init(cfg_t *cfg)
 {
@@ -117,6 +128,8 @@ cfg_status_t cfg_load(cfg_t *cfg)
 
     st = cfg_parse_json(cfg, text);
     free(text);
+    if (st == CFG_OK)
+        cfg_load_secrets(cfg);
     return st;
 }
 
@@ -134,6 +147,7 @@ cfg_status_t cfg_save(const cfg_t *cfg)
     if (snprintf(dir, sizeof(dir), "%s/%s", home, CFG_APP_DIR) >= (int)sizeof(dir))
         return CFG_ERR_IO;
     CFG_TRY(cfg_ensure_dir(dir));
+    cfg_save_secrets(cfg);
 
     char *text = NULL;
     CFG_TRY(cfg_build_json(&text, cfg));
@@ -215,6 +229,7 @@ static void cfg_set_defaults(cfg_t *cfg)
     cfg->vad_rms = CFG_DEFAULT_VAD_RMS;
     cfg->device[0] = '\0';
     cfg->save_mp3 = false;
+    cfg->custom_count = 1;
     cfg_fill_provider(&cfg->providers[PROVIDER_OPENAI],
                       CFG_LABELS[PROVIDER_OPENAI],
                       CFG_DEF_OPENAI_MODEL,
@@ -231,10 +246,16 @@ static void cfg_set_defaults(cfg_t *cfg)
                       CFG_LABELS[PROVIDER_OPENROUTER],
                       CFG_DEF_OR_MODEL,
                       CFG_DEF_OR_URL);
-    cfg_fill_provider(&cfg->providers[PROVIDER_CUSTOM],
-                      CFG_LABELS[PROVIDER_CUSTOM],
-                      CFG_DEF_OPENAI_MODEL,
-                      "");
+    {
+        size_t i;
+        for (i = 0; i < (size_t)PROVIDER_CUSTOM_SLOTS; i++) {
+            provider_id_t id = (provider_id_t)(PROVIDER_CUSTOM_BASE + (int)i);
+            cfg_fill_provider(&cfg->providers[id],
+                              CFG_LABELS[id],
+                              CFG_DEF_OPENAI_MODEL,
+                              "");
+        }
+    }
 }
 
 static void cfg_copy_str(char *dst, size_t cap, const char *src)
@@ -445,6 +466,16 @@ static void cfg_apply_root(cfg_t *cfg, const cJSON *root)
     if (cJSON_IsBool(mp3))
         cfg->save_mp3 = cJSON_IsTrue(mp3);
 
+    const cJSON *extra = cJSON_GetObjectItemCaseSensitive(root, CFG_KEY_CUSTOM_N);
+    if (cJSON_IsNumber(extra)) {
+        uint32_t n = (uint32_t)extra->valuedouble;
+        if (n < 1)
+            n = 1;
+        if (n > (uint32_t)PROVIDER_CUSTOM_SLOTS)
+            n = (uint32_t)PROVIDER_CUSTOM_SLOTS;
+        cfg->custom_count = n;
+    }
+
     const cJSON *group = cJSON_GetObjectItemCaseSensitive(root, CFG_KEY_PROVIDERS);
     if (!cJSON_IsObject(group))
         return;
@@ -491,6 +522,7 @@ static cfg_status_t cfg_build_json(char **out_text, const cfg_t *cfg)
     cJSON_AddNumberToObject(root, CFG_KEY_CHUNK, cfg->chunk_ms);
     cJSON_AddNumberToObject(root, CFG_KEY_VAD, cfg->vad_rms);
     cJSON_AddBoolToObject(root, CFG_KEY_SAVE_MP3, cfg->save_mp3);
+    cJSON_AddNumberToObject(root, CFG_KEY_CUSTOM_N, cfg->custom_count);
     cJSON_AddItemToObject(root, CFG_KEY_PROVIDERS, group);
 
     size_t i;
@@ -501,7 +533,7 @@ static cfg_status_t cfg_build_json(char **out_text, const cfg_t *cfg)
             cJSON_Delete(root);
             return CFG_ERR_ALLOC;
         }
-        cJSON_AddStringToObject(obj, CFG_KEY_API_KEY, row->api_key);
+        cJSON_AddStringToObject(obj, CFG_KEY_API_KEY, "");
         cJSON_AddStringToObject(obj, CFG_KEY_MODEL, row->model);
         cJSON_AddStringToObject(obj, CFG_KEY_BASE_URL, row->base_url);
         cJSON_AddItemToObject(group, row->name, obj);
@@ -539,4 +571,29 @@ static uint32_t cfg_clamp_vad(uint32_t value)
     if (value > (uint32_t)CFG_MAX_VAD_RMS)
         return CFG_MAX_VAD_RMS;
     return value;
+}
+
+static void cfg_load_secrets(cfg_t *cfg)
+{
+    size_t i;
+    for (i = 0; i < (size_t)PROVIDER_COUNT; i++) {
+        char secret[CFG_KEY_MAX];
+        if (kc_load(secret, sizeof(secret), cfg->providers[i].name) != KC_OK)
+            continue;
+        cfg_copy_str(cfg->providers[i].api_key, sizeof(cfg->providers[i].api_key),
+                     secret);
+    }
+}
+
+static void cfg_save_secrets(const cfg_t *cfg)
+{
+    size_t i;
+    for (i = 0; i < (size_t)PROVIDER_COUNT; i++) {
+        const char *slot = cfg->providers[i].name;
+        const char *key = cfg->providers[i].api_key;
+        if (key[0] == '\0')
+            (void)kc_delete(slot);
+        else
+            (void)kc_store(slot, key);
+    }
 }

@@ -26,6 +26,11 @@ struct session {
 };
 
 static sess_status_t sess_stamp_name(char *out, size_t cap);
+
+sess_status_t sess_file_stamp(char *out, size_t cap)
+{
+    return sess_stamp_name(out, cap);
+}
 static sess_status_t sess_json_line(char **out_text, const sess_line_t *line);
 
 sess_status_t sess_open(session_t **out, const char *path)

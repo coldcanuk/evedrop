@@ -190,6 +190,23 @@ AM_CONDITIONAL([OS_WINDOWS], [test "x$evedrop_os_family" = xwindows])
 AM_CONDITIONAL([OS_LINUX], [test "x$evedrop_os_family" = xlinux])
 AM_CONDITIONAL([ENABLE_POP_OS], [test "x$enable_pop_os" = xyes])
 
+# ffmpeg is required at runtime (encode/decode). Configure warns if missing.
+AC_PATH_PROG([FFMPEG], [ffmpeg], [no])
+AS_IF([test "x$FFMPEG" = xno],
+      [AC_MSG_WARN([ffmpeg not found; evedrop will refuse to start until it is installed])])
+
+# Linux Secret Service (GNOME Keyring / COSMIC / KWallet bridge)
+have_secret=no
+AS_IF([test "x$evedrop_os_family" = xlinux],
+      [evedrop_pkg(
+          [PKG_CHECK_MODULES([SECRET], [libsecret-1], [have_secret=yes], [have_secret=no])],
+          [have_secret=no])])
+AS_IF([test "x$have_secret" = xyes],
+      [AC_DEFINE([HAVE_LIBSECRET], [1], [Define if libsecret is available])])
+AM_CONDITIONAL([HAVE_LIBSECRET], [test "x$have_secret" = xyes])
+AS_IF([test "x$evedrop_os_family" = xwindows],
+      [EVEDROP_WIN32_LIBS="$EVEDROP_WIN32_LIBS -ladvapi32"])
+
 AC_CONFIG_FILES([
     Makefile
     src/Makefile
@@ -213,6 +230,8 @@ evedrop ${PACKAGE_VERSION}
   cJSON             : ${have_cjson} (vendored fallback if no)
   GTK4              : ${have_gtk}
   Libadwaita        : ${have_adwaita}
+  libsecret         : ${have_secret}
+  ffmpeg            : ${FFMPEG}
 
   ./configure --enable-pop-os-optimizations
   ./configure --without-gtk

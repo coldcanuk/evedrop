@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "config.h"
+#include "keychain.h"
 
 #define TEST_KEY "sk-test-not-a-real-key"
 
@@ -50,7 +51,7 @@ int main(void)
     if (!loaded.save_mp3)
         return test_fail("save_mp3");
     if (strcmp(loaded.providers[PROVIDER_OPENAI].api_key, TEST_KEY) != 0)
-        return test_fail("api_key");
+        return test_fail("keychain key");
 
     if (setenv("EVEDROP_DATA_HOME", dir, 1) != 0)
         return test_fail("data home");
@@ -63,6 +64,15 @@ int main(void)
     char path[CFG_PATH_MAX];
     if (cfg_path(path, sizeof(path)) != CFG_OK)
         return test_fail("path");
+    FILE *fp = fopen(path, "rb");
+    if (fp == NULL)
+        return test_fail("open json");
+    char buf[4096];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
+    fclose(fp);
+    buf[n] = '\0';
+    if (strstr(buf, TEST_KEY) != NULL)
+        return test_fail("key leaked to config.json");
     unlink(path);
 
     puts("ok config");

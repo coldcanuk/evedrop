@@ -28,12 +28,13 @@ typedef enum {
 } cfg_status_t;
 
 typedef enum {
-    PROVIDER_OPENAI     = 0,
-    PROVIDER_ANTHROPIC  = 1,
-    PROVIDER_XAI        = 2,
-    PROVIDER_OPENROUTER = 3,
-    PROVIDER_CUSTOM     = 4,
-    PROVIDER_COUNT      = 5
+    PROVIDER_OPENAI        = 0,
+    PROVIDER_ANTHROPIC     = 1,
+    PROVIDER_XAI           = 2,
+    PROVIDER_OPENROUTER    = 3,
+    PROVIDER_CUSTOM_BASE   = 4,
+    PROVIDER_CUSTOM_SLOTS  = 8,
+    PROVIDER_COUNT         = 12
 } provider_id_t;
 
 typedef struct {
@@ -55,6 +56,7 @@ typedef struct {
     uint32_t       chunk_ms;
     uint32_t       vad_rms;
     bool           save_mp3;
+    uint32_t       custom_count;
 } cfg_t;
 
 cfg_status_t cfg_init(cfg_t *cfg);

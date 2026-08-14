@@ -73,16 +73,16 @@ Config is stored at `%APPDATA%\evedrop\config.json`.
 sudo apt install \
     build-essential autoconf automake libtool pkg-config \
     libpulse-dev libpipewire-0.3-dev libcurl4-openssl-dev libcjson-dev \
-    libgtk-4-dev libadwaita-1-dev
+    libgtk-4-dev libadwaita-1-dev libsecret-1-dev ffmpeg
 
 # Fedora / RHEL
 sudo dnf install \
     gcc make autoconf automake libtool pkgconf \
     pipewire-devel pulseaudio-libs-devel libcurl-devel cjson-devel \
-    gtk4-devel libadwaita-devel
+    gtk4-devel libadwaita-devel libsecret-devel ffmpeg
 
 # Arch
-sudo pacman -S --needed base-devel pipewire libpulse curl cjson gtk4 libadwaita
+sudo pacman -S --needed base-devel pipewire libpulse curl cjson gtk4 libadwaita ffmpeg libsecret
 
 git clone https://github.com/coldcanuk/evedrop.git
 cd evedrop
@@ -123,22 +123,34 @@ link WASAPI (`-lole32 -luuid -lavrt`).
 
 ## Using it
 
-1. Open the **Providers** tab. Click a provider name (the disclosure
-   triangle) to expand or collapse its card. Paste an API key, confirm
-   the model and base URL, mark that provider **Active**, click
-   **Save keys**. The active provider starts expanded.
-2. Keys are written to `~/.config/evedrop/config.json` on Linux
-   (directory `0700`, file `0600`) or `%APPDATA%\evedrop\config.json`
-   on Windows.
-3. On **Live**, pick a `[monitor]` device — that is the loopback of what
-   the system is playing.
-4. **Start**. Speech is chunked (default 3 s, or sooner after silence)
-   and the transcript scrolls in.
+1. **ffmpeg is required.** The app will not start without it on PATH.
+2. Open **Providers**. Click **▸ / ▾** on a card to expand or collapse
+   it. Paste an API key, click **Load models** to pull the provider’s
+   current list, pick a model, mark **Active**, **Save keys**.
+   Keys go to the OS keychain (Secret Service / Windows Credential
+   Manager), not into `config.json`. Use **Add custom provider** for
+   extra OpenAI-compatible endpoints (up to 8).
+3. On **Live**, pick a `[monitor]` device (what the system is playing).
+   Optionally check **Save session MP3**. **Start** transcribes live.
+   Lines are appended as JSONL under `~/.evedrop/transcripts/`
+   (Windows: `%USERPROFILE%\.evedrop\transcripts\`).
+4. On **Queue**, **Capture playing audio** records loopback to an MP3,
+   then **Run next** transcribes it in 30 s slices.
 
 ```sh
 evedrop --list-devices
 evedrop --version
 ```
+
+## Paths
+
+| What | Linux | Windows 11 |
+|------|-------|------------|
+| Config | `~/.config/evedrop/config.json` | `%APPDATA%\evedrop\config.json` |
+| API keys | Secret Service (`libsecret`) | Credential Manager |
+| Transcripts (JSONL) | `~/.evedrop/transcripts/` | `%USERPROFILE%\.evedrop\transcripts\` |
+| Session MP3s | `~/.evedrop/audio/` | `%USERPROFILE%\.evedrop\audio\` |
+| Batch queue | `~/.evedrop/queue.json` | `%USERPROFILE%\.evedrop\queue.json` |
 
 ## Defaults
 
@@ -163,8 +175,14 @@ src/audio_pulse.c        PulseAudio monitor fallback
 src/audio_wasapi.c       WASAPI loopback (Windows 11)
 src/audio_convert.c      downmix / resample to 16 kHz mono S16
 src/provider_manager.c   curl workers + provider dispatch
+src/session.c            JSONL transcript writer
+src/queue.c              persisted batch job list
+src/evedrop_ffmpeg.c     MP3 encode tap + 30 s decode
+src/batch.c              queued transcription
+src/keychain.c           Secret Service / Credential Manager
+src/models.c             GET /models
 src/ui.c                 GTK4 / Libadwaita
-src/config.c             user config.json
+src/config.c             user config.json (no secrets)
 src/wav.c                PCM16 RIFF encoder
 src/ringbuf.c            capture ring
 src/base64.c             JSON bodies
